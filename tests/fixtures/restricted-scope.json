@@ -1,0 +1,16 @@
+{
+  "schema": "sievol.scope",
+  "trace_id": "sha256:0206548309a5cfdeeb25e5d8f230a2173c8f03c0286b444ae1658a404cced5fe",
+  "domain": "restricted_workspace",
+  "task": "inspect_file",
+  "stages": [
+    {
+      "decision_seq": 4,
+      "stage": "inspection"
+    },
+    {
+      "decision_seq": 9,
+      "stage": "finish"
+    }
+  ]
+}

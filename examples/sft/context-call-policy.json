@@ -1,0 +1,19 @@
+{
+  "schema": "sievol.policy",
+  "rules": [
+    {
+      "id": "allowed_read",
+      "domain": "coding",
+      "task": "inspect",
+      "stage": "*",
+      "dimension": "tools",
+      "mode": "required",
+      "evaluator": "allowed_tools",
+      "params": {
+        "names": [
+          "read"
+        ]
+      }
+    }
+  ]
+}

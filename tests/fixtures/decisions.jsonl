@@ -1,0 +1,9 @@
+{"seq":0,"type":"step/start","data":{"turn":1,"step":1}}
+{"seq":1,"type":"assistant/message","surfaceOp":"append","data":{"turn":1,"step":1,"message":{"content":[{"type":"text","text":"Checking two files."},{"type":"tool-call","id":"a","name":"read","arguments":"{\"path\":\"a.txt\"}"},{"type":"tool-call","id":"b","name":"read","arguments":"{\"path\":\"b.txt\"}"}]}}}
+{"seq":2,"type":"tool/call","data":{"turn":1,"step":1,"callId":"a","name":"read","arguments":"{\"path\":\"a.txt\"}"}}
+{"seq":3,"type":"tool/call","data":{"turn":1,"step":1,"callId":"b","name":"read","arguments":"{\"path\":\"b.txt\"}"}}
+{"seq":4,"type":"tool/result","data":{"turn":1,"step":1,"message":{"toolCallId":"b","isError":false}}}
+{"seq":5,"type":"tool/result","data":{"turn":1,"step":1,"message":{"toolCallId":"a","isError":true}}}
+{"seq":6,"type":"step/end","data":{"turn":1,"step":1}}
+{"seq":7,"type":"step/start","data":{"turn":1,"step":2}}
+{"seq":8,"type":"assistant/message","data":{"turn":1,"step":2,"message":{"content":[{"type":"text","text":"One file was unavailable."}]}}}

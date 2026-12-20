@@ -1,0 +1,25 @@
+{
+  "schema": "sievol.next-tool-call-request",
+  "seed": 42,
+  "eval_percent": 20,
+  "sessions": [
+    {
+      "session": "context.jsonl",
+      "task_group": "inspect-file",
+      "feedback": "context-call-feedback.json",
+      "review": "context-review.json",
+      "requests": "context-call-requests.json",
+      "policy": "context-call-policy.json",
+      "scope": "context-call-scope.json"
+    },
+    {
+      "session": "../recovery.jsonl",
+      "task_group": "test-repair",
+      "feedback": "next-tool-feedback.json",
+      "review": "next-tool-review.json",
+      "requests": "next-tool-requests.json",
+      "policy": "alignment-policy.json",
+      "scope": "repair-scope.json"
+    }
+  ]
+}

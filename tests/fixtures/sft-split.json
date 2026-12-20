@@ -1,0 +1,19 @@
+{
+  "schema": "sievol.sft-split-request",
+  "seed": 42,
+  "eval_percent": 20,
+  "sessions": [
+    {
+      "task_group": "save-note",
+      "session": "semantics.jsonl",
+      "feedback": "feedback.json",
+      "review": "review.json"
+    },
+    {
+      "task_group": "inspect-file",
+      "session": "../../examples/sft/context.jsonl",
+      "feedback": "context-feedback.json",
+      "review": "../../examples/sft/context-review.json"
+    }
+  ]
+}

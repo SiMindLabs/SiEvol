@@ -1,0 +1,18 @@
+{
+  "schema": "sievol.scope",
+  "trace_id": "sha256:b9b55a9aa33bf2e56773ba7ba50bdef1024a200cfb26ada677e364360d9d7e38",
+  "domain": "coding",
+  "task": "inspect",
+  "stages": [
+    {
+      "decision_seq": 4,
+      "stage": "inspect",
+      "objective_seq": 2
+    },
+    {
+      "decision_seq": 9,
+      "stage": "answer",
+      "objective_seq": 2
+    }
+  ]
+}

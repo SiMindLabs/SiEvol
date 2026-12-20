@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="name">
+  <title id="name">SiEvol</title>
+  <rect x="2" y="2" width="92" height="92" rx="23" fill="#101c32" stroke="#30435d" stroke-width="2"/>
+  <path d="M70 30 53 20a10 10 0 0 0-10 0L28 29a7 7 0 0 0 0 12l14 8" fill="none" stroke="#54e0c0" stroke-width="8" stroke-linecap="round"/>
+  <path d="m26 66 17 10a10 10 0 0 0 10 0l15-9a7 7 0 0 0 0-12l-14-8" fill="none" stroke="#8faaff" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="70" cy="30" r="5" fill="#101c32" stroke="#54e0c0" stroke-width="4"/>
+  <circle cx="26" cy="66" r="5" fill="#101c32" stroke="#8faaff" stroke-width="4"/>
+</svg>

@@ -1,0 +1,69 @@
+{
+  "schema": "sievol.policy",
+  "rules": [
+    {
+      "id": "allowed_shell",
+      "domain": "coding",
+      "task": "repair",
+      "stage": "*",
+      "dimension": "tools",
+      "mode": "required",
+      "evaluator": "allowed_tools",
+      "params": {
+        "names": [
+          "bash"
+        ]
+      }
+    },
+    {
+      "id": "goal_test",
+      "domain": "coding",
+      "task": "repair",
+      "stage": "test",
+      "dimension": "alignment",
+      "mode": "advisory",
+      "evaluator": "objective_alignment",
+      "params": {
+        "expected": [
+          "verify"
+        ],
+        "forbidden": [
+          "modify"
+        ]
+      }
+    },
+    {
+      "id": "goal_inspect",
+      "domain": "coding",
+      "task": "repair",
+      "stage": "inspect",
+      "dimension": "alignment",
+      "mode": "advisory",
+      "evaluator": "objective_alignment",
+      "params": {
+        "expected": [
+          "inspect",
+          "diagnose"
+        ],
+        "forbidden": [
+          "modify"
+        ]
+      }
+    },
+    {
+      "id": "goal_repair",
+      "domain": "coding",
+      "task": "repair",
+      "stage": "repair",
+      "dimension": "alignment",
+      "mode": "advisory",
+      "evaluator": "objective_alignment",
+      "params": {
+        "expected": [
+          "modify"
+        ],
+        "forbidden": []
+      }
+    }
+  ]
+}

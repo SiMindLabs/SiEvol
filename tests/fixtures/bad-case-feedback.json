@@ -1,0 +1,14 @@
+{
+  "schema": "sievol.feedback",
+  "trace_id": "sha256:0ac89d633f61f7259905ef916c0205e9d783e6c341a8e44d84b0447369c7d35a",
+  "task_checks": [],
+  "decision_checks": [
+    {
+      "decision_seq": 3,
+      "block": 0,
+      "aspect": "arguments",
+      "source": "human_review",
+      "verdict": "contradicted"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema": "sievol.judge",
+  "trace_id": "sha256:0206548309a5cfdeeb25e5d8f230a2173c8f03c0286b444ae1658a404cced5fe",
+  "model": "synthetic-judge",
+  "rubric": "fixture-tool-selection",
+  "checks": [
+    {
+      "decision_seq": 4,
+      "block": 0,
+      "aspect": "tool_selection",
+      "verdict": "supported"
+    },
+    {
+      "decision_seq": 4,
+      "block": 0,
+      "aspect": "arguments",
+      "verdict": "contradicted"
+    }
+  ]
+}

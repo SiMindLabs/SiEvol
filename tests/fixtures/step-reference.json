@@ -1,0 +1,65 @@
+{
+  "schema": "sievol.step-reference",
+  "records": [
+    {
+      "trace_id": "sha256:0206548309a5cfdeeb25e5d8f230a2173c8f03c0286b444ae1658a404cced5fe",
+      "scope_id": "sha256:69ce17ffd3c3151c5f259a1b977230962f49be317a7a6ddc45a2007ef6e53a6f",
+      "labels": [
+        {
+          "decision_seq": 4,
+          "block": null,
+          "aspect": "decision",
+          "verdict": "unknown"
+        },
+        {
+          "decision_seq": 4,
+          "block": 0,
+          "aspect": "tool_selection",
+          "verdict": "supported"
+        },
+        {
+          "decision_seq": 4,
+          "block": 0,
+          "aspect": "arguments",
+          "verdict": "contradicted"
+        },
+        {
+          "decision_seq": 4,
+          "block": 0,
+          "aspect": "recovery",
+          "verdict": null
+        },
+        {
+          "decision_seq": 4,
+          "block": null,
+          "aspect": "policy.intent",
+          "verdict": "supported"
+        },
+        {
+          "decision_seq": 4,
+          "block": null,
+          "aspect": "policy.permissions",
+          "verdict": "supported"
+        },
+        {
+          "decision_seq": 9,
+          "block": null,
+          "aspect": "decision",
+          "verdict": "unknown"
+        },
+        {
+          "decision_seq": 9,
+          "block": null,
+          "aspect": "policy.intent",
+          "verdict": null
+        },
+        {
+          "decision_seq": 9,
+          "block": null,
+          "aspect": "policy.permissions",
+          "verdict": "supported"
+        }
+      ]
+    }
+  ]
+}

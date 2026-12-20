@@ -1,0 +1,21 @@
+{
+  "schema": "sievol.feedback",
+  "trace_id": "sha256:7805166255b3c45db40471d37c163436f6dc7eca14f7c47d24427973686cec22",
+  "task_checks": [],
+  "decision_checks": [
+    {
+      "decision_seq": 9,
+      "block": 0,
+      "aspect": "tool_selection",
+      "source": "human_review",
+      "verdict": "supported"
+    },
+    {
+      "decision_seq": 9,
+      "block": 0,
+      "aspect": "arguments",
+      "source": "human_review",
+      "verdict": "supported"
+    }
+  ]
+}

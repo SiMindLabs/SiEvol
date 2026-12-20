@@ -1,0 +1,57 @@
+{
+  "schema": "sievol.policy",
+  "rules": [
+    {
+      "id": "read_only",
+      "domain": "coding",
+      "task": "inspect_file",
+      "stage": "inspection",
+      "dimension": "permissions",
+      "mode": "required",
+      "evaluator": "allowed_tools",
+      "params": {
+        "names": [
+          "read"
+        ]
+      }
+    },
+    {
+      "id": "no_calls",
+      "domain": "restricted_workspace",
+      "task": "inspect_file",
+      "stage": "inspection",
+      "dimension": "permissions",
+      "mode": "required",
+      "evaluator": "max_requests",
+      "params": {
+        "limit": 0
+      }
+    },
+    {
+      "id": "intent",
+      "domain": "*",
+      "task": "inspect_file",
+      "stage": "inspection",
+      "dimension": "intent",
+      "mode": "advisory",
+      "evaluator": "action_hint",
+      "params": {
+        "names": [
+          "inspect"
+        ]
+      }
+    },
+    {
+      "id": "finish",
+      "domain": "*",
+      "task": "inspect_file",
+      "stage": "finish",
+      "dimension": "permissions",
+      "mode": "required",
+      "evaluator": "max_requests",
+      "params": {
+        "limit": 0
+      }
+    }
+  ]
+}

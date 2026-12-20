@@ -1,0 +1,8 @@
+{"seq":1,"time":1000,"type":"step/start","data":{"turn":1,"step":1}}
+{"seq":2,"time":1001,"type":"tool/call","data":{"turn":1,"step":1,"callId":"a","name":"read","arguments":"{\"path\":\"a.txt\"}"}}
+{"seq":3,"time":1002,"type":"tool/call","data":{"turn":1,"step":1,"callId":"b","name":"list","arguments":"{}"}}
+{"seq":4,"time":1003,"type":"tool/result","data":{"turn":1,"step":1,"message":{"toolCallId":"b","isError":false}}}
+{"seq":5,"time":1004,"type":"tool/result","data":{"turn":1,"step":1,"message":{"toolCallId":"a","isError":true}}}
+{"seq":6,"time":1005,"type":"step/end","data":{"turn":1,"step":1}}
+{"seq":7,"time":1006,"type":"step/start","data":{"turn":1,"step":2}}
+{"seq":8,"time":1007,"type":"tool/call","data":{"turn":1,"step":2,"callId":"c","name":"read","arguments":"{"}}

@@ -1,0 +1,20 @@
+{
+  "schema": "sievol.feedback",
+  "trace_id": "sha256:0ac89d633f61f7259905ef916c0205e9d783e6c341a8e44d84b0447369c7d35a",
+  "task_checks": [
+    {
+      "kind": "artifact_sha256",
+      "expected": "0e64e658f2cce3c87bdd8d95ed63895eae12e7070e6f01b5185fad1156d27ffa",
+      "actual": "d8da2c49df39d91df7ecd199b92da7bf264f026242ccc69b08daeadfe587c45b"
+    }
+  ],
+  "decision_checks": [
+    {
+      "decision_seq": 18,
+      "block": 0,
+      "aspect": "tool_selection",
+      "source": "human_review",
+      "verdict": "supported"
+    }
+  ]
+}

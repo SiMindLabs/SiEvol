@@ -1,0 +1,12 @@
+{
+  "schema": "sievol.request-checks",
+  "trace_id": "sha256:7805166255b3c45db40471d37c163436f6dc7eca14f7c47d24427973686cec22",
+  "source": "synthetic_fixture",
+  "records": [
+    {
+      "decision_seq": 9,
+      "snapshot_ref": "sha256:9f8e4ff11ef05eb1264e526563900ebef32f39feba52d5c1eb8d478baa1c8ae6",
+      "tools_ref": "sha256:c2ed1eed4f2b99c7178f68c987c4f8e4bc6f95fffb2c5baa01f11c4971ca17b4"
+    }
+  ]
+}

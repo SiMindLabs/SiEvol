@@ -1,0 +1,47 @@
+{"seq":0,"time":1000,"type":"user/message","data":{"id":"q","role":"user","source":{"kind":"user"},"content":[{"type":"text","text":"Review the guide."}]},"surfaceOp":"append"}
+{"seq":1,"time":1001,"type":"step/start","data":{"turn":1,"step":1}}
+{"seq":2,"time":1002,"type":"request/header","data":{"reason":"initial","header":{"config":{"provider":"local","model":"fixture"},"tools":[{"name":"glob","description":"glob","parameters":{"type":"object"}},{"name":"read","description":"read","parameters":{"type":"object"}},{"name":"write","description":"write","parameters":{"type":"object"}},{"name":"present","description":"present","parameters":{"type":"object"}},{"name":"web_search","description":"web_search","parameters":{"type":"object"}},{"name":"web_fetch","description":"web_fetch","parameters":{"type":"object"}},{"name":"get_goal","description":"get_goal","parameters":{"type":"object"}},{"name":"update_goal","description":"update_goal","parameters":{"type":"object"}}]}}}
+{"seq":3,"time":1003,"type":"assistant/message","data":{"turn":1,"step":1,"message":{"id":"a1","role":"assistant","source":{"kind":"model","provider":"local","model":"fixture"},"content":[{"type":"tool-call","id":"c1","name":"glob","arguments":"{\"pattern\":\"*.txt\"}"}]},"stream":[]},"surfaceOp":"append"}
+{"seq":4,"time":1004,"type":"tool/call","data":{"turn":1,"step":1,"callId":"c1","name":"glob","arguments":"{\"pattern\":\"*.txt\"}"}}
+{"seq":5,"time":1005,"type":"tool/result","data":{"turn":1,"step":1,"message":{"id":"r1","role":"tool","toolCallId":"c1","source":{"kind":"tool","callId":"c1"},"isError":false,"content":[{"type":"text","text":"guide.txt"}]},"meta":{"shape":"paths","paths":["guide.txt"],"total":1,"truncated":false}},"surfaceOp":"append"}
+{"seq":6,"time":1006,"type":"step/end","data":{"turn":1,"step":1}}
+{"seq":7,"time":1007,"type":"step/start","data":{"turn":1,"step":2}}
+{"seq":8,"time":1008,"type":"assistant/message","data":{"turn":1,"step":2,"message":{"id":"a2","role":"assistant","source":{"kind":"model","provider":"local","model":"fixture"},"content":[{"type":"tool-call","id":"c2","name":"read","arguments":"{\"file_path\":\"guide.txt\"}"}]},"stream":[]},"surfaceOp":"append"}
+{"seq":9,"time":1009,"type":"tool/call","data":{"turn":1,"step":2,"callId":"c2","name":"read","arguments":"{\"file_path\":\"guide.txt\"}"}}
+{"seq":10,"time":1010,"type":"tool/result","data":{"turn":1,"step":2,"message":{"id":"r2","role":"tool","toolCallId":"c2","source":{"kind":"tool","callId":"c2"},"isError":false,"content":[{"type":"text","text":"1: Draft"}]},"meta":{"path":"/work/guide.txt","offset":1,"totalLines":1,"lines":[{"number":1,"text":"Draft"}]}},"surfaceOp":"append"}
+{"seq":11,"time":1011,"type":"step/end","data":{"turn":1,"step":2}}
+{"seq":12,"time":1012,"type":"step/start","data":{"turn":1,"step":3}}
+{"seq":13,"time":1013,"type":"assistant/message","data":{"turn":1,"step":3,"message":{"id":"a3","role":"assistant","source":{"kind":"model","provider":"local","model":"fixture"},"content":[{"type":"tool-call","id":"c3","name":"write","arguments":"{\"file_path\":\"/work/guide.txt\",\"content\":\"Reviewed\"}"}]},"stream":[]},"surfaceOp":"append"}
+{"seq":14,"time":1014,"type":"tool/call","data":{"turn":1,"step":3,"callId":"c3","name":"write","arguments":"{\"file_path\":\"/work/guide.txt\",\"content\":\"Reviewed\"}"}}
+{"seq":15,"time":1015,"type":"tool/result","data":{"turn":1,"step":3,"message":{"id":"r3","role":"tool","toolCallId":"c3","source":{"kind":"tool","callId":"c3"},"isError":false,"content":[{"type":"text","text":"Updated file"}]}},"surfaceOp":"append"}
+{"seq":16,"time":1016,"type":"step/end","data":{"turn":1,"step":3}}
+{"seq":17,"time":1017,"type":"step/start","data":{"turn":1,"step":4}}
+{"seq":18,"time":1018,"type":"assistant/message","data":{"turn":1,"step":4,"message":{"id":"a4","role":"assistant","source":{"kind":"model","provider":"local","model":"fixture"},"content":[{"type":"tool-call","id":"c4","name":"read","arguments":"{\"file_path\":\"/work/guide.txt\"}"}]},"stream":[]},"surfaceOp":"append"}
+{"seq":19,"time":1019,"type":"tool/call","data":{"turn":1,"step":4,"callId":"c4","name":"read","arguments":"{\"file_path\":\"/work/guide.txt\"}"}}
+{"seq":20,"time":1020,"type":"tool/result","data":{"turn":1,"step":4,"message":{"id":"r4","role":"tool","toolCallId":"c4","source":{"kind":"tool","callId":"c4"},"isError":false,"content":[{"type":"text","text":"1: Reviewed"}]},"meta":{"path":"/work/guide.txt","offset":1,"totalLines":1,"lines":[{"number":1,"text":"Reviewed"}]}},"surfaceOp":"append"}
+{"seq":21,"time":1021,"type":"step/end","data":{"turn":1,"step":4}}
+{"seq":22,"time":1022,"type":"step/start","data":{"turn":1,"step":5}}
+{"seq":23,"time":1023,"type":"assistant/message","data":{"turn":1,"step":5,"message":{"id":"a5","role":"assistant","source":{"kind":"model","provider":"local","model":"fixture"},"content":[{"type":"tool-call","id":"c5","name":"present","arguments":"{\"files\":[{\"path\":\"/work/guide.txt\"}]}"}]},"stream":[]},"surfaceOp":"append"}
+{"seq":24,"time":1024,"type":"tool/call","data":{"turn":1,"step":5,"callId":"c5","name":"present","arguments":"{\"files\":[{\"path\":\"/work/guide.txt\"}]}"}}
+{"seq":25,"time":1025,"type":"tool/result","data":{"turn":1,"step":5,"message":{"id":"r5","role":"tool","toolCallId":"c5","source":{"kind":"tool","callId":"c5"},"isError":false,"content":[{"type":"text","text":"Declared"}]}},"surfaceOp":"append"}
+{"seq":26,"time":1026,"type":"step/end","data":{"turn":1,"step":5}}
+{"seq":27,"time":1027,"type":"step/start","data":{"turn":1,"step":6}}
+{"seq":28,"time":1028,"type":"assistant/message","data":{"turn":1,"step":6,"message":{"id":"a6","role":"assistant","source":{"kind":"model","provider":"local","model":"fixture"},"content":[{"type":"tool-call","id":"c6","name":"web_search","arguments":"{\"queries\":[\"review criteria\"]}"}]},"stream":[]},"surfaceOp":"append"}
+{"seq":29,"time":1029,"type":"tool/call","data":{"turn":1,"step":6,"callId":"c6","name":"web_search","arguments":"{\"queries\":[\"review criteria\"]}"}}
+{"seq":30,"time":1030,"type":"tool/result","data":{"turn":1,"step":6,"message":{"id":"r6","role":"tool","toolCallId":"c6","source":{"kind":"tool","callId":"c6"},"isError":false,"content":[{"type":"text","text":"Sources: https://docs.example.org/guide"}]},"meta":{"sources":[{"url":"https://docs.example.org/guide"}],"truncated":false}},"surfaceOp":"append"}
+{"seq":31,"time":1031,"type":"step/end","data":{"turn":1,"step":6}}
+{"seq":32,"time":1032,"type":"step/start","data":{"turn":1,"step":7}}
+{"seq":33,"time":1033,"type":"assistant/message","data":{"turn":1,"step":7,"message":{"id":"a7","role":"assistant","source":{"kind":"model","provider":"local","model":"fixture"},"content":[{"type":"tool-call","id":"c7","name":"web_fetch","arguments":"{\"url\":\"https://docs.example.org/guide\"}"}]},"stream":[]},"surfaceOp":"append"}
+{"seq":34,"time":1034,"type":"tool/call","data":{"turn":1,"step":7,"callId":"c7","name":"web_fetch","arguments":"{\"url\":\"https://docs.example.org/guide\"}"}}
+{"seq":35,"time":1035,"type":"tool/result","data":{"turn":1,"step":7,"message":{"id":"r7","role":"tool","toolCallId":"c7","source":{"kind":"tool","callId":"c7"},"isError":false,"content":[{"type":"text","text":"Sample guidelines"}]}},"surfaceOp":"append"}
+{"seq":36,"time":1036,"type":"step/end","data":{"turn":1,"step":7}}
+{"seq":37,"time":1037,"type":"step/start","data":{"turn":1,"step":8}}
+{"seq":38,"time":1038,"type":"assistant/message","data":{"turn":1,"step":8,"message":{"id":"a8","role":"assistant","source":{"kind":"model","provider":"local","model":"fixture"},"content":[{"type":"tool-call","id":"c8","name":"get_goal","arguments":"{}"}]},"stream":[]},"surfaceOp":"append"}
+{"seq":39,"time":1039,"type":"tool/call","data":{"turn":1,"step":8,"callId":"c8","name":"get_goal","arguments":"{}"}}
+{"seq":40,"time":1040,"type":"tool/result","data":{"turn":1,"step":8,"message":{"id":"r8","role":"tool","toolCallId":"c8","source":{"kind":"tool","callId":"c8"},"isError":false,"content":[{"type":"text","text":"{\"goal\":{\"id\":\"fixture-goal\",\"revision\":2,\"phase\":\"active\",\"objective\":\"Review the guide\",\"roundsStarted\":0,\"maxGoalRounds\":1},\"activation\":\"disarmed\"}"}]}},"surfaceOp":"append"}
+{"seq":41,"time":1041,"type":"step/end","data":{"turn":1,"step":8}}
+{"seq":42,"time":1042,"type":"step/start","data":{"turn":1,"step":9}}
+{"seq":43,"time":1043,"type":"assistant/message","data":{"turn":1,"step":9,"message":{"id":"a9","role":"assistant","source":{"kind":"model","provider":"local","model":"fixture"},"content":[{"type":"tool-call","id":"c9","name":"update_goal","arguments":"{\"goal_id\":\"fixture-goal\",\"revision\":2,\"action\":\"complete\"}"}]},"stream":[]},"surfaceOp":"append"}
+{"seq":44,"time":1044,"type":"tool/call","data":{"turn":1,"step":9,"callId":"c9","name":"update_goal","arguments":"{\"goal_id\":\"fixture-goal\",\"revision\":2,\"action\":\"complete\"}"}}
+{"seq":45,"time":1045,"type":"tool/result","data":{"turn":1,"step":9,"message":{"id":"r9","role":"tool","toolCallId":"c9","source":{"kind":"tool","callId":"c9"},"isError":false,"content":[{"type":"text","text":"{\"goal\":{\"id\":\"fixture-goal\",\"revision\":3,\"phase\":\"complete\",\"objective\":\"Review the guide\",\"roundsStarted\":0,\"maxGoalRounds\":1},\"activation\":\"disarmed\"}"}]}},"surfaceOp":"append"}
+{"seq":46,"time":1046,"type":"step/end","data":{"turn":1,"step":9}}

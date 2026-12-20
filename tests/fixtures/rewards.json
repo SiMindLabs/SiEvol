@@ -1,0 +1,22 @@
+{
+  "schema": "sievol.feedback",
+  "trace_id": "sha256:0206548309a5cfdeeb25e5d8f230a2173c8f03c0286b444ae1658a404cced5fe",
+  "task_checks": [],
+  "decision_checks": [],
+  "rewards": [
+    {
+      "decision_seq": 4,
+      "block": 0,
+      "kind": "process",
+      "source": "human_review",
+      "value": 0.25
+    },
+    {
+      "decision_seq": 9,
+      "block": null,
+      "kind": "outcome",
+      "source": "environment",
+      "value": 1
+    }
+  ]
+}

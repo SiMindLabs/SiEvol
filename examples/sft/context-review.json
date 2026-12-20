@@ -1,0 +1,11 @@
+{
+  "schema": "sievol.candidate-review",
+  "trace_id": "sha256:b9b55a9aa33bf2e56773ba7ba50bdef1024a200cfb26ada677e364360d9d7e38",
+  "reviews": [
+    {
+      "decision_seq": 4,
+      "permission": "allowed",
+      "sensitivity": "cleared"
+    }
+  ]
+}

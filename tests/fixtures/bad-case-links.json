@@ -1,0 +1,11 @@
+{
+  "schema": "sievol.dependencies",
+  "trace_id": "sha256:0ac89d633f61f7259905ef916c0205e9d783e6c341a8e44d84b0447369c7d35a",
+  "links": [
+    {
+      "from_result_seq": 5,
+      "to_result_seq": 10,
+      "kind": "reported_failure_cause"
+    }
+  ]
+}
