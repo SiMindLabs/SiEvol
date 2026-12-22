@@ -54,7 +54,7 @@ try {
   if (process.argv.includes('--fallback')) assert.match(report, /增强扩展与当前 Python 不匹配/)
   const samples = await execute(agent, '/sievol check')
   assert.match(samples, /可构造 0 项，暂缓 4 项/)
-  assert.match(samples, /候选预览（4 \/ 4）\n- 决策 19 · 暂缓/)
+  assert.match(samples, /候选预览（4 \/ 4）\r?\n- 决策 19 · 暂缓/)
   assert.match(samples, /决策前 7 条消息。目标：1 次工具调用（验证）。执行：测试摘要显示通过/)
   assert.match(samples, /决策 4 · 暂缓 · 复核异常原因/)
   assert.match(samples, /未导出样本或授权训练/)
