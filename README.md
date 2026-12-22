@@ -5,7 +5,7 @@
 
 **SiEvol turns agent execution traces into reviewable decisions and training data.** It helps agent developers and post-training researchers decide which actions from a run are worth teaching a model.
 
-SiEvol’s long-term goal is **agent self-evolution** through model weight updates grounded in real execution feedback. The current release runs locally on exported **DeepSeek Harness (DSH)** sessions. It reconstructs decision context, surfaces recovery attempts, and builds supervised fine-tuning (SFT) datasets for tool calls. Model training and deployment are outside this release.
+SiEvol’s long-term goal is **agent self-evolution** through model weight updates grounded in real execution feedback. SiEvol works locally with exported **DeepSeek Harness (DSH)** sessions and offers a preview plugin for live sessions. It reconstructs decision context, surfaces recovery attempts, and builds supervised fine-tuning (SFT) datasets for tool calls. Model training and deployment are outside this release.
 
 ## What should the model learn?
 
@@ -40,7 +40,18 @@ flowchart TD
 - **Evaluation** distinguishes tool errors, step-level feedback, and task outcomes. Reviewers can inspect retries and recovery attempts before assigning credit.
 - **Dataset construction** checks permissions, isolates conflicting targets, and keeps related sessions in the same split. Exported rows contain the prompt, tool definitions, and target calls.
 
-## Quick start
+## Try the DSH plugin locally
+
+With DSH 0.3.0-rc.4, Node.js 24.22.3 and Python 3.10+ with SQLite, build the basic plugin from the repository root and install it in the Web profile.
+
+```sh
+python3 plugins/dsh/pack.py
+dsh plugin --profile web add ./local/plugins/simindlabs-sievol-0.1.0.tgz
+```
+
+Restart DSH Web and run a task. Use `/sievol` to review the session and `/sievol check` to inspect candidate tool calls. The plugin hashes requests before provider-specific processing. Export requires an explicit tool policy and individual consent. See the [command guide](plugins/dsh/README.md) and [installation tests](docs/trajectory.md#dsh-插件安装验证).
+
+## Offline quick start
 
 Run from the repository root with Python 3.10+. The first example uses only the standard library and requires no model or GPU.
 

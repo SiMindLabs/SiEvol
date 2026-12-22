@@ -28,6 +28,18 @@ python3 -m sievol examples/recovery.jsonl --evaluate \
 
 第二条命令需要回放依赖。策略可限制某阶段允许的操作。数据用途许可由[样本构造流程](sft-next-tool-call.md)单独检查。
 
+## 复核结果契约
+
+在 Python 中，`sievol.analysis.review_findings(trajectory, candidates)` 将同一条标准轨迹上的复核建议整理为 `sievol.review-findings`。上游负责判断哪些动作值得复核，函数校验证据坐标和连续性。现有命令行评估报告保持原有格式。
+
+- `trace_id` 绑定原轨迹，`findings` 为空表示本次没有可展示的候选，不能据此判断任务成败。
+- `kind=recovery_candidate` 表示该请求可能参与恢复。用 `decision_seq` 和 `block` 定位请求，`result_seq` 定位它的返回。
+- 对恢复贡献候选，`evidence` 包含候选请求的返回和前后观测。复核时需回到原轨迹检查同一问题是否得到解决。
+- `kind=delayed_recheck` 关联原决策 `decision_seq` 和后续复查 `recheck_seq`，`evidence` 仅含两端的工具结果序号。`outcome` 区分仍有异常、未见异常、测试由失败转为通过和无法判断。相同请求可能在不同环境下执行。
+- 结果只供回顾，`training_eligible` 固定为 `false`。这些事后证据不进入决策前的模型输入，也不会改写轨迹奖励。
+
+提供本地增强分析的构建会在 `python3 -m sievol.report` 的单会话报告中自动展示匹配到的延迟复查。增强分析依赖完整上下文回放。基础版无需安装额外扩展，增强分析加载或回放失败时仍会尝试生成基础报告。
+
 ## 多任务对照
 
 ```sh

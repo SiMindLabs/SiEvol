@@ -110,6 +110,91 @@ def _valid(candidate, results):
     return True
 
 
+RECHECK_OUTCOMES = frozenset(
+    ("anomaly_observed", "no_anomaly_observed", "test_failed_to_passed", "unknown")
+)
+
+
+def _review_document(report, findings):
+    trace_id = report["trace_id"]
+    if not isinstance(trace_id, str) or not re.fullmatch(
+        r"sha256:[0-9a-f]{64}", trace_id
+    ):
+        raise ValueError("invalid trace reference")
+    return dict(
+        schema="sievol.review-findings",
+        trace_id=trace_id,
+        findings=findings,
+        training_eligible=False,
+    )
+
+
+def delayed_rechecks(report: Trajectory, records) -> dict:
+    """Bind two observations without attributing the change to an intervening action."""
+    if not report["context_replayed"]:
+        raise ValueError("replayed context required")
+    results = _results(report)
+    positions = {row["seq"]: i for i, row in enumerate(report["transitions"])}
+    seen = set()
+    findings = []
+    for start, end, outcome in records:
+        if (
+            type(start) is not int
+            or type(end) is not int
+            or type(outcome) is not str
+            or outcome not in RECHECK_OUTCOMES
+            or start in seen
+            or not _valid(Candidate(start, "recheck", (start, end)), results)
+        ):
+            raise ValueError("invalid recheck")
+        before, after = results[start], results[end]
+        if (
+            not before.signals
+            or (outcome == "anomaly_observed") != bool(after.signals)
+            or positions[after.decision_seq] <= positions[before.decision_seq] + 1
+        ):
+            raise ValueError("invalid delayed recheck")
+        seen.add(start)
+        findings.append(
+            dict(
+                kind="delayed_recheck",
+                decision_seq=before.decision_seq,
+                recheck_seq=after.decision_seq,
+                evidence=[start, end],
+                outcome=outcome,
+            )
+        )
+    return _review_document(report, findings)
+
+
+def review_findings(report: Trajectory, candidates: Iterable[Candidate]) -> dict:
+    """Publish trace-bound review suggestions without analyzer diagnostics or scores."""
+    results = _results(report)
+    findings = []
+    seen = set()
+    for item in candidates:
+        if (
+            not _valid(item, results)
+            or item.reason != "recovery_candidate"
+            or not item.evidence[0] < item.result_seq < item.evidence[-1]
+            or item in seen
+        ):
+            raise ValueError("invalid or duplicate recovery finding")
+        seen.add(item)
+        target = results[item.result_seq]
+        findings.append(
+            dict(
+                kind="recovery_candidate",
+                decision_seq=target.decision_seq,
+                block=target.block,
+                result_seq=item.result_seq,
+                evidence=list(item.evidence),
+            )
+        )
+    findings.sort(key=lambda row: (row["result_seq"], row["evidence"]))
+    return _review_document(report, findings)
+
+
 def analyze_steps(report: Trajectory, analyzers, process):
     """Validate evidence coordinates and reference existing, gated recovery proposals."""
     results = _results(report)

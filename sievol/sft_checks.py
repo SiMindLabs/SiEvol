@@ -9,7 +9,9 @@ def _require(condition):
         raise ValueError("SFT row does not match the approved projection")
 
 
-def validate_projection(sample, history, tools, calls, *, local_ollama=False):
+def validate_projection(
+    sample, history, tools, calls, *, local_ollama=False, dsh_runtime=False
+):
     """Check every field independently of the builder, including target boundaries."""
     _require(
         isinstance(sample, dict) and set(sample) == {"prompt", "tools", "completion"}
@@ -76,7 +78,9 @@ def validate_projection(sample, history, tools, calls, *, local_ollama=False):
                 for b in blocks
             )
         )
-        _require(len(blocks) == 1 or (local_ollama and role == "system"))
+        _require(
+            len(blocks) == 1 or ((local_ollama or dsh_runtime) and role == "system")
+        )
         expected = dict(role=role, content="\n\n".join(b["text"] for b in blocks))
         if role == "tool":
             _require(source["toolCallId"] in pending)

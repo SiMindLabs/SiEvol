@@ -4,9 +4,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from sievol.analysis import delayed_rechecks
 from sievol.dsh import analyze_decisions
-from sievol.report import batch_report, session_report
+from sievol.report import batch_report, session_report, single_report
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "tests/fixtures"
@@ -20,6 +22,68 @@ def events(name):
 
 
 class ReportTests(unittest.TestCase):
+    def test_basic_report_does_not_require_context_replay(self):
+        lines = events("recovery")
+        with (
+            patch("sievol.report._load_engine", return_value=None),
+            patch("sievol.report.analyze_context") as replay,
+        ):
+            self.assertEqual(
+                single_report(iter(lines)), session_report(analyze_decisions(lines))
+            )
+            replay.assert_not_called()
+
+    def test_optional_failure_uses_same_input_without_diagnostics(self):
+        lines = events("recovery")
+        with patch("sievol.report._load_engine", side_effect=ImportError("secret")):
+            fallback = single_report(iter(lines))
+        self.assertIn("增强分析不可用", fallback)
+        self.assertNotIn("secret", fallback)
+        with (
+            patch("sievol.report._load_engine") as load,
+            patch("sievol.report.analyze_context") as replay,
+        ):
+            replay.return_value = dict(analyze_decisions(lines), context_replayed=True)
+            load.return_value.analyze.return_value = [(6, 21, "secret")]
+            self.assertEqual(single_report(iter(lines)), fallback)
+            replay.side_effect = ValueError("secret")
+            self.assertEqual(single_report(iter(lines)), fallback)
+            with self.assertRaises(ValueError):
+                single_report(["bad input"])
+
+    def test_delayed_recheck_contract_rejects_invalid_coordinates_and_labels(self):
+        report = analyze_decisions(events("recovery"))
+        record = (6, 21, "test_failed_to_passed")
+        with self.assertRaises(ValueError):
+            delayed_rechecks(report, [record])
+        report["context_replayed"] = True
+        output = delayed_rechecks(report, [record])
+        self.assertFalse(output["training_eligible"])
+        self.assertEqual(
+            output["findings"],
+            [
+                dict(
+                    kind="delayed_recheck",
+                    decision_seq=4,
+                    recheck_seq=19,
+                    evidence=[6, 21],
+                    outcome="test_failed_to_passed",
+                )
+            ],
+        )
+        for bad in (
+            [record, record],
+            [(6, 11, "unknown")],
+            [(6, 21, "anomaly_observed")],
+            [(6, 99, "unknown")],
+            [(6, 21, "secret")],
+        ):
+            with self.assertRaises(ValueError):
+                delayed_rechecks(report, bad)
+        report["transitions"][1]["next_state"] = None
+        with self.assertRaises(ValueError):
+            delayed_rechecks(report, [record])
+
     def test_cli_recheck_uses_decision_seqs_without_body_or_assumed_success(self):
         result = subprocess.run(
             [sys.executable, "-m", "sievol.report", "examples/recovery.jsonl"],

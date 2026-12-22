@@ -13,6 +13,12 @@ python3 -m sievol examples/recovery.jsonl --context
 
 两种模式共用 [trajectory 契约](../sievol/trajectory.py)。基础分析只解析事件。完整回放在每次输出之前重建当时的可见历史与工具声明，报告保存坐标和摘要。回放结果与实际模型请求之间仍可能有适配器转换差异。
 
+回放与会话测试使用 DSH `0.3.0-rc.4`。升级后运行 `make dsh` 刷新本地依赖。`make release-check` 在临时目录中用固定模型响应驱动 DSH，分别检查普通工具返回和工具抛出异常后的恢复过程，逐步对照请求历史、工具声明和回放结果。测试无需模型服务，不产生训练授权。
+
+[DSH 插件](../plugins/dsh/README.md)通过当前会话的只读视图 `readEvents()` 读取命令执行前的事件。检查、复核和导出忽略末尾的命令回执，避免回执改变快照摘要。离线命令行只接受已导出的事件流，不能直接读取压缩文件或 SQLite 数据库。
+
+[请求观察器](../plugins/dsh/capture.mjs)在模型调用时计算有序消息和工具定义的摘要。只有同一次尝试完成工具请求并提交模型消息后，才关联会话、决策序号和消息摘要。[样本检查](../sievol/next_tool_call.py)将这些摘要与独立回放的结果比对。核对点位于供应商适配器之前。
+
 ## 单步六元组
 
 以[合成修复任务](../examples/recovery.jsonl)的第 9 号决策为例。
@@ -35,3 +41,15 @@ python3 -m sievol examples/recovery.jsonl --context
 - `no_start_record` 表示缺启动证据，`not_started` 表示恢复记录明确未启动，`missing` 表示缺返回，`outcome_unknown` 表示无法恢复结果。未匹配的执行单列在 `unmatched_execution`。
 - `tool_error` 和 `no_error_reported` 只描述工具层状态。Bash 的非零退出码、超时提示和测试摘要单独记录，同一决策的多个异常在复盘中只计一次。
 - `action_types` 描述请求里的操作。复合命令可包含多种动作，无法据此确认各条件分支实际执行。路径关联和重试线索只用于[事后复核](evaluation.md)。
+
+## DSH 插件安装验证
+
+在仓库根目录使用与插件匹配的 Node.js 和 Python 运行以下命令。测试会创建独立的 DSH 配置目录，使用脚本模拟模型响应，不需要模型账号。
+
+```sh
+npm ci --prefix tests/dsh-live --ignore-scripts --no-audit --no-fund
+npm install --prefix local/plugin-dev --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.4
+python3 tools/check_dsh_plugin.py
+```
+
+验证范围包括安装包文件清单、隔离安装、跨会话复核、许可撤销、策略否决、重复导出、正常任务和工具报错后的恢复任务。[跨平台工作流](../.github/workflows/dsh-plugin.yml)验证基础包。原生增强包另用 `--engine` 指定匹配的扩展文件，使用 `--fallback` 指定另一个 Python 版本验证降级。

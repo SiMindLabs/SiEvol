@@ -21,6 +21,9 @@ __pycache__/
 /models/
 *.safetensors
 *.pt
+_engine*.so
+_engine*.pyd
 *.ckpt
 node_modules/
 /dataset/
+.sievol/

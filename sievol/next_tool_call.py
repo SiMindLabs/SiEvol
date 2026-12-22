@@ -19,7 +19,7 @@ from .feedback import with_feedback
 from .policy import assess
 from .sft_checks import validate_projection
 from .sft_sample import Unrepresentable, compose
-from .trajectory import paired_requests
+from .trajectory import observation_signals, paired_requests
 
 SPEC = dict(algorithm="sft", objective="next_tool_call", granularity="step")
 EXCLUDE = {
@@ -52,7 +52,8 @@ def _index_inputs(trace, document):
         )
         or document["schema"] != "sievol.request-checks"
         or document["trace_id"] != trace["trace_id"]
-        or document["source"] not in ("provider_capture", "synthetic_fixture")
+        or document["source"]
+        not in ("provider_capture", "synthetic_fixture", "dsh_runtime_capture")
         or not isinstance(document["records"], list)
     ):
         raise ValueError("invalid request checks or trace_id mismatch")
@@ -243,7 +244,7 @@ def _screen(
             ("requests", requests),
         )
     }
-    return dict(
+    report = dict(
         schema="sievol.next-tool-call-screen",
         spec=SPEC.copy(),
         trace_id=trace["trace_id"],
@@ -253,13 +254,51 @@ def _screen(
         records=records,
         training_eligible=False,
     )
+    return report, trace
+
+
+def preview(
+    lines, *, feedback=None, review=None, requests=None, policy=None, scope=None
+):
+    """Screen once and summarize only withheld tool decisions, without raw content."""
+    report, trace = _screen(
+        lines,
+        None,
+        None,
+        feedback=feedback,
+        review=review,
+        requests=requests,
+        policy=policy,
+        scope=scope,
+    )
+    candidates = []
+    for record, row in zip(report["records"], trace["transitions"], strict=True):
+        if record["status"] != "withheld":
+            continue
+        state = row["state"]
+        observations = row["observation"]
+        signals = sorted({s for obs in observations for s in observation_signals(obs)})
+        candidates.append(
+            dict(
+                record=record,
+                message_count=len(state["messages"])
+                if state["visibility"] == "replayed"
+                else None,
+                signals=signals,
+                tests_passed=any(
+                    obs.get("shell", {}).get("test_summary") == "passed"
+                    for obs in observations
+                ),
+            )
+        )
+    return report, candidates
 
 
 def screen(
     lines, *, feedback=None, review=None, policy=None, scope=None, requests=None
 ):
     """Return a reference-only admission report."""
-    return _screen(
+    report, _ = _screen(
         lines,
         None,
         None,
@@ -269,6 +308,7 @@ def screen(
         scope=scope,
         requests=requests,
     )
+    return report
 
 
 def build(lines, *, include_histories=False, **evidence):
@@ -276,24 +316,36 @@ def build(lines, *, include_histories=False, **evidence):
     samples = {}
     with io.StringIO() as source:
         history_keys = set() if include_histories else None
-        report = _screen(lines, source, history_keys, **evidence)
+        report, _ = _screen(lines, source, history_keys, **evidence)
         if include_histories:
             report["history_keys"] = sorted(history_keys)
         local_ollama = (evidence.get("requests") or {}).get(
             "projection"
         ) == "dsh_ollama_local"
+        dsh_runtime = report["request_source"] == "dsh_runtime_capture"
         approved = {
             r["decision_seq"]: r for r in report["records"] if r["status"] == "ready"
         }
         for seq, history, tools, calls in read_steps(source, approved.values()):
             row = approved[seq]
             try:
-                sample = compose(history, tools, calls, local_ollama=local_ollama)
+                sample = compose(
+                    history,
+                    tools,
+                    calls,
+                    local_ollama=local_ollama,
+                    dsh_runtime=dsh_runtime,
+                )
             except Unrepresentable as exc:
                 row.update(status="withheld", reasons=[str(exc)])
                 continue
             validate_projection(
-                sample, history, tools, calls, local_ollama=local_ollama
+                sample,
+                history,
+                tools,
+                calls,
+                local_ollama=local_ollama,
+                dsh_runtime=dsh_runtime,
             )
             samples[seq] = sample
             row.update(status="built", sample_ref=document_id(sample))

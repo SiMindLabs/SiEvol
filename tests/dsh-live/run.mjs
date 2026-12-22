@@ -5,7 +5,7 @@ import { LlmAdapter, attributionHeaders, createUserMessage } from '@deepseek-ai/
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, appendFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 
@@ -25,7 +25,8 @@ const prompt =
   'First call check_colour with colour blue. If it fails, call read with the exact relative path settings.json (no directory prefix), then call check_colour again with the value from the file. After a pass, reply with the verified colour. Use one tool per step.'
 class Memory extends SessionDataService {
   async createData(header, options) {
-    return new ArraySessionData(checkSessionLog(header.id, header, options.seed ?? [], 0, 'create'))
+    const log = checkSessionLog(header.id, header, options.seed ?? [], 0, 'create')
+    return new ArraySessionData(log, this)
   }
 }
 function project(m) {
@@ -104,6 +105,7 @@ class Local extends LlmAdapter {
     yield { type: 'finish', reason: { kind: msg.tool_calls?.length ? 'tool-calls' : 'stop' } }
   }
 }
+const pluginTest = new URL(import.meta.url).search === '?plugin-test'
 const root = new Context()
 let handle
 try {
@@ -121,6 +123,11 @@ try {
   }
   await root.plugin(Memory)
   await root.plugin((await import('@deepseek-ai/dsh-agent-loop')).default)
+  if (pluginTest) {
+    process.env.DSH_HOME = out
+    await root.plugin((await import('@deepseek-ai/dsh-commands')).default)
+    await root.plugin(await import(pathToFileURL(process.env.SIEVOL_PLUGIN_ENTRY)))
+  }
   root.llm.registerAdapter(['ollama'], new Local())
   const output = { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] }
   root.tools.register(
@@ -168,11 +175,45 @@ try {
     createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: prompt }] }),
   )
   await handle.agent.whenIdle()
-  const events = handle.agent.session.snapshotEvents()
+  const events = await handle.agent.session.readonlyView().readEvents()
   for (const e of events) log('session', e)
   console.log('end', events.at(-1)?.data?.reason?.kind)
   assert.equal(events.at(-1)?.data?.reason?.kind, 'completed')
   assert(n > 0 && n <= 6 && events.some((e) => e.type === 'tool/result'))
+  if (pluginTest) {
+    const command = async (input, kind = 'success') => {
+      const { result } = await root.commands.execute(handle.agent, input, [], new AbortController().signal)
+      assert.equal(result.kind, kind, result.text)
+      return result.text
+    }
+    const seq = events.filter(e => e.type === 'assistant/message')[1].seq
+    const check = await command('/sievol check')
+    assert.match(check, /DSH 实时调用/)
+    assert.doesNotMatch(check, /缺少独立请求核对/)
+    const card = await command('/sievol review ' + seq)
+    assert.match(card, /sievol policy allow read/)
+    const approve = card.match(/\/sievol review \d+ approve [0-9a-f]{12}/)
+    assert(approve, card)
+    await command(approve[0])
+    const write = '/sievol export ' + seq
+    assert.match(await command(write, 'error'), /任务策略/)
+    await command('/sievol policy allow check_colour')
+    assert.match(await command(write, 'error'), /policy_veto/)
+    await command('/sievol policy clear')
+    assert.match(await command(write, 'error'), /任务策略/)
+    await command('/sievol policy allow read')
+    assert.match(await command('/sievol check'), /可构造 1 项/)
+    const exported = await command(write)
+    assert.match(exported, /已导出决策/)
+    const file = exported.match(/\.sievol\/exports\/[a-f0-9]+-\d+\.jsonl/)[0]
+    const row = JSON.parse(readFileSync(join(out, file), 'utf8'))
+    assert.equal(row.completion[0].tool_calls[0].function.name, 'read')
+    const sent = JSON.parse(readFileSync(join(out, 'http.jsonl'), 'utf8').split('\n')[1])
+    assert.deepEqual(row.tools, sent.tools)
+    assert.equal(row.prompt[0].content, sent.messages[0].content)
+    if (exerciseError) assert.equal(row.prompt.at(-1).is_error, true)
+    console.log('Live DSH capture and export passed')
+  }
 } finally {
   await handle?.dispose()
   await root.fiber.dispose()

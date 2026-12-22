@@ -2,11 +2,17 @@
 
 import argparse
 from collections import Counter
+from importlib.util import module_from_spec, spec_from_file_location
+from io import StringIO
+import json
 from pathlib import Path
+import sysconfig
 
+from .analysis import delayed_rechecks
 from .benchmark import verified_sessions
 from .credit import assign_credit
 from .dsh import analyze_decisions
+from .dsh_context import analyze_context
 from .trajectory import observation_signals, paired_requests
 
 SIGNALS = {
@@ -288,6 +294,65 @@ def batch_report(directory, snapshot=None):
     return "\n".join(lines)
 
 
+RECHECK_LABELS = {
+    "anomaly_observed": "复查时仍有异常信号",
+    "no_anomaly_observed": "复查未见异常信号，目标是否达成仍待核实",
+    "test_failed_to_passed": "测试摘要由失败转为通过",
+    "unknown": "复查结果不足以判断变化",
+}
+
+
+def _load_engine():
+    # Only a build bundled inside this package can enable the optional analysis.
+    path = Path(__file__).with_name("_engine" + sysconfig.get_config_var("EXT_SUFFIX"))
+    if not path.is_file() or path.is_symlink():
+        return None
+    spec = spec_from_file_location(f"{__package__}._engine", path)
+    if spec is None or spec.loader is None:
+        raise ImportError("unavailable analysis engine")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if module.API_VERSION != 1:
+        raise ValueError("incompatible analysis engine")
+    return module
+
+
+def single_report(stream):
+    """Use the same input snapshot for replay and fallback, including non-seekable input."""
+    unavailable = "\n\n增强分析不可用，已显示基础报告。"
+    try:
+        engine = _load_engine()
+    except Exception:
+        return session_report(analyze_decisions(stream)) + unavailable
+    if engine is None:
+        return session_report(analyze_decisions(stream))
+    source = list(stream)
+    try:
+        with StringIO() as replay:
+            trace = analyze_context(source, verify_source=True, replay_input=replay)
+            replay.seek(0)
+            events = {
+                e["seq"]: e["data"]
+                for e in (json.loads(line) for line in replay if line.strip())
+                if "data" in e
+            }
+        basic = session_report(trace)
+        findings = delayed_rechecks(trace, engine.analyze(trace, events))["findings"]
+    except Exception:
+        # Adapter/engine errors can contain raw user data. Keep the basic parser strict.
+        return session_report(analyze_decisions(source)) + unavailable
+    if not findings:
+        return basic
+    lines = [basic, "", "## 延迟复查", ""]
+    for item in findings:
+        lines.append(
+            f"- 决策 {item['decision_seq']} → {item['recheck_seq']} 同参复查。"
+            f"{RECHECK_LABELS[item['outcome']]}。"
+        )
+    lines.extend(["", "复查只反映局部观测变化，无法据此确定中间哪一步起了作用。"])
+    return "\n".join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("source", type=Path, help="session JSONL or directory")
@@ -302,7 +367,7 @@ def main():
             parser.error("--snapshot requires a session directory")
         else:
             with args.source.open(encoding="utf-8") as stream:
-                print(session_report(analyze_decisions(stream)))
+                print(single_report(stream))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
 

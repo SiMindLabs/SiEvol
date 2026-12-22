@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -23,7 +24,7 @@ def analyze_context(
     report = analyze_decisions(lines, replay_input=source)
     if replay_input is not None:
         replay_input.write(source.getvalue())
-    command = ["node", str(REPLAY)]
+    command = [os.environ.get("SIEVOL_NODE", "node"), str(REPLAY)]
     if verify_source:
         command.append("--verify-source")
     if split_keys:

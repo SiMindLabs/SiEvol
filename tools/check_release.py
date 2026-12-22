@@ -76,8 +76,37 @@ def check(dest):
         capture=True,
     )
     run("make", "dsh")
-    run("ruff", "check", "sievol", "tests", "tools")
-    run("ruff", "format", "--check", "sievol", "tests", "tools")
+    # A saved log alone cannot exercise the current DSH session provider.
+    run(
+        "npm",
+        "ci",
+        "--prefix",
+        "tests/dsh-live",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+    )
+    for flags in ((), ("--error-case",)):
+        output = run("node", "tests/dsh-live/offline.mjs", *flags, capture=True)
+        directory = Path(os.fsdecode(output.splitlines()[0]))
+        events = (directory / "session.jsonl").read_text(encoding="utf-8").splitlines()
+        errors = [
+            event["data"]["message"].get("isError", False)
+            for event in map(json.loads, events)
+            if event["type"] == "tool/result"
+        ]
+        comparison = json.loads(
+            run("node", "tests/dsh-live/compare.mjs", directory, capture=True)
+        )
+        if (
+            errors != [bool(flags), False, False]
+            or comparison["matched"] != 4
+            or comparison["limits"]
+        ):
+            raise SystemExit("Unexpected DSH session or replay mismatch")
+    print("DSH replay matches both scripted sessions", flush=True)
+    run("ruff", "check", "sievol", "tests", "tools", "plugins/dsh")
+    run("ruff", "format", "--check", "sievol", "tests", "tools", "plugins/dsh")
     run(
         sys.executable,
         "-c",

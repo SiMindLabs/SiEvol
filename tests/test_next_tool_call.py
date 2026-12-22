@@ -10,7 +10,7 @@ from pathlib import Path
 
 from sievol.dsh_context import analyze_context
 from sievol.evidence import document_id
-from sievol.next_tool_call import build, screen
+from sievol.next_tool_call import build, preview, screen
 from sievol.sft_sample import Unrepresentable, compose
 from sievol.tool_arguments import check_arguments
 
@@ -145,6 +145,31 @@ class SessionFixture(unittest.TestCase):
             event.update(seq=i, time=i + 100)
         del self.options["scope"]["stages"][2:]
         self.rebind_fixture()
+
+
+class PreviewTests(SessionFixture):
+    def test_preview_does_not_change_admission_or_expose_bodies(self):
+        report, items = preview(iter(self.lines))
+        self.assertEqual(report, screen(self.lines))
+        self.assertFalse(report["training_eligible"])
+        self.assertEqual([i["message_count"] for i in items], [1, 3, 5, 7])
+        self.assertIn("test_failed", items[0]["signals"])
+        self.assertTrue(items[-1]["tests_passed"])
+        self.assertNotIn("pytest", json.dumps(items))
+        self.assertTrue(all(i["record"]["status"] == "withheld" for i in items))
+
+    def test_parallel_calls_stay_in_one_candidate(self):
+        self.parallel_fixture()
+        _, items = preview(self.lines)
+        matches = [i for i in items if i["record"]["decision_seq"] == 9]
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(len(matches[0]["record"]["blocks"]), 2)
+
+    def test_excluded_decisions_never_appear(self):
+        self.events[9]["data"]["message"]["content"][0]["arguments"] = "[]"
+        report, items = preview(map(json.dumps, self.events))
+        self.assertEqual(report["records"][1]["status"], "excluded")
+        self.assertNotIn(9, [i["record"]["decision_seq"] for i in items])
 
 
 class AdmissionTests(SessionFixture):
@@ -462,6 +487,24 @@ class BuildTests(SessionFixture):
         self.assertTrue(prompt[-1]["is_error"])
         self.assertTrue(prompt[-1]["content"].startswith("[tool_error] "))
         proof["projection"] = "unknown"
+        with self.assertRaises(ValueError):
+            build(self.lines, **self.options)
+
+    def test_dsh_request_preserves_system_text_and_neutral_error(self):
+        self.events[1]["data"]["message"]["content"] = [
+            dict(type="text", text="Identity"),
+            dict(type="text", text="Task"),
+        ]
+        self.events[6]["data"]["message"]["isError"] = True
+        self.rebind_fixture()
+        self.options["requests"]["source"] = "dsh_runtime_capture"
+        report, samples = build(self.lines, **self.options)
+        self.assertEqual(report["request_source"], "dsh_runtime_capture")
+        prompt = samples[9]["prompt"]
+        self.assertEqual(prompt[0]["content"], "Identity\n\nTask")
+        self.assertTrue(prompt[-1]["is_error"])
+        self.assertFalse(prompt[-1]["content"].startswith("[tool_error] "))
+        self.proof["snapshot_ref"] = "sha256:" + "0" * 64
         with self.assertRaises(ValueError):
             build(self.lines, **self.options)
 

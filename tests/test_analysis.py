@@ -3,7 +3,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
-from sievol.analysis import Analyzer, Candidate
+from sievol.analysis import Analyzer, Candidate, review_findings
 from sievol.credit import review_packet
 from sievol.dsh import analyze_decisions
 from sievol.evaluation import evaluate
@@ -122,3 +122,44 @@ class AnalysisTests(unittest.TestCase):
                     Analyzer("test", lambda _: [Candidate(5, "review", (4, 5))])
                 ],
             )
+
+    def test_review_findings_only_publish_coordinates(self):
+        before = deepcopy(self.report)
+        item = Candidate(16, "recovery_candidate", (6, 16, 21))
+        result = review_findings(self.report, [item])
+        self.assertEqual(self.report, before)
+        self.assertEqual(
+            result,
+            dict(
+                schema="sievol.review-findings",
+                trace_id=self.report["trace_id"],
+                training_eligible=False,
+                findings=[
+                    dict(
+                        kind="recovery_candidate",
+                        decision_seq=14,
+                        block=0,
+                        result_seq=16,
+                        evidence=[6, 16, 21],
+                    )
+                ],
+            ),
+        )
+        self.assertEqual(review_findings(self.report, [])["findings"], [])
+
+    def test_review_findings_reject_unverified_paths_and_extra_labels(self):
+        valid = Candidate(16, "recovery_candidate", (6, 16, 21))
+        for items in (
+            [valid, valid],
+            [self.candidate],
+            [Candidate(16, "recovery_candidate", (6, 16))],
+            [Candidate(16, "recovery_candidate", (6, 16, 30))],
+            [dict(result_seq=16, score=1)],
+        ):
+            with self.assertRaises(ValueError):
+                review_findings(self.report, items)
+        self.report["transitions"][1]["next_state"] = None
+        with self.assertRaises(ValueError):
+            review_findings(self.report, [valid])
+        with self.assertRaises(ValueError):
+            review_findings(dict(self.report, trace_id="free text"), [])

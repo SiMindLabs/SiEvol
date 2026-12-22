@@ -24,9 +24,22 @@ const events = [
 ].map((event, seq) => snapshotSessionEvent({ ...event, seq, time: 1000 + seq }))
 for (const event of events) recovery.observe(event)
 events.push(...recovery.results().map(event => snapshotSessionEvent(event)))
-const { ArraySessionData } = await load('dsh-session-data')
+const { ArraySessionData, SessionDataService } = await load('dsh-session-data')
 const { Session } = await load('dsh-session-store')
+const { Context } = await load('cordis')
 const id = 'sievol-check'
 const log = checkSessionLog(id, buildSessionHeader(id), events, 0, 'restore')
-const session = Session.fromData(new ArraySessionData(log), { mode: 'restore' })
-for (const event of session.snapshotEvents()) console.log(JSON.stringify(event))
+class RecoveryData extends SessionDataService {
+  async open() {
+    return new ArraySessionData(log, this)
+  }
+}
+const root = new Context()
+try {
+  await root.plugin(RecoveryData)
+  const data = await root.sessionData.open(id, { mode: 'write' })
+  const session = Session.fromData(data, { mode: 'restore' })
+  for (const event of await session.readEvents()) console.log(JSON.stringify(event))
+} finally {
+  await root.fiber.dispose()
+}

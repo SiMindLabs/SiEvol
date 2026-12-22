@@ -105,7 +105,7 @@ def _answers(expected, filled):
     return filled["items"]
 
 
-def _merge(evidence, item):
+def merge_review(evidence, item):
     trace, seq = item["trace_id"], item["decision_seq"]
     access = {k: v for k, v in item["access"].items() if v != "unknown"}
     if access:
@@ -150,7 +150,7 @@ def _write(path, doc):
 def apply_review(path, filled, out):
     expected, (config, frozen, sessions) = inspect(path)
     for item in _answers(expected, filled):
-        _merge(sessions[item["session"]][2], item)
+        merge_review(sessions[item["session"]][2], item)
     totals = Counter()
     files = {}
     for i, (session, trace, evidence) in enumerate(sessions):

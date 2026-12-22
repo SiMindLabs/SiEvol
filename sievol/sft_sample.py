@@ -53,7 +53,7 @@ def _assistant(blocks, offset):
     return dict(role="assistant", tool_calls=calls), pending
 
 
-def _prompt(history, local_ollama):
+def _prompt(history, local_ollama, dsh_runtime):
     prompt = []
     pending = {}
     offset = 0
@@ -76,7 +76,7 @@ def _prompt(history, local_ollama):
         elif role == "assistant" and any(b.get("type") == "tool-call" for b in blocks):
             item, pending = _assistant(blocks, offset)
             offset += len(pending)
-        elif role == "system" and local_ollama and blocks:
+        elif role == "system" and (local_ollama or dsh_runtime) and blocks:
             item = dict(role=role, content="\n\n".join(_text([b]) for b in blocks))
         elif role in ("system", "developer", "user", "assistant"):
             item = dict(role=role, content=_text(blocks))
@@ -88,9 +88,9 @@ def _prompt(history, local_ollama):
     return prompt, offset
 
 
-def compose(history, tools, calls, *, local_ollama=False):
+def compose(history, tools, calls, *, local_ollama=False, dsh_runtime=False):
     """No review, outcome, later action or execution event is an input here."""
-    prompt, offset = _prompt(history, local_ollama)
+    prompt, offset = _prompt(history, local_ollama, dsh_runtime)
     definitions = []
     for tool in tools:
         if set(tool) != {"name", "description", "parameters"}:
