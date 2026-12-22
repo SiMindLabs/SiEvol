@@ -133,11 +133,18 @@ def check(host, engine=None, fallback=None, candidate=None, registry_file=None):
                     capture=True,
                 )
             )
+            # Newer npm versions key the dry-run report by package name.
+            details = details.get(manifest["name"], details)
             payload = archive.read_bytes()
             integrity = (
                 "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode()
             )
-            if details["integrity"] != integrity or details["filename"] != archive.name:
+            if (
+                details["name"] != manifest["name"]
+                or details["version"] != manifest["version"]
+                or details["integrity"] != integrity
+                or details["filename"] != archive.name
+            ):
                 raise ValueError("npm preview does not match the tested archive")
             listing = run(
                 "node",
