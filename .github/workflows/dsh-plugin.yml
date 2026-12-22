@@ -29,6 +29,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Install pnpm for DSH plugin management
+        run: |
+          npm install --global pnpm@10.27.0 --no-audit --no-fund
+          pnpm --version
       - run: npm ci --prefix tests/dsh-live --ignore-scripts --no-audit --no-fund
       - run: npm install --prefix local/plugin-dev --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.4
         shell: bash
