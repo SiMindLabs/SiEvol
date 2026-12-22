@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SiEvol",
+    "description": "Review agent decisions and recovery attempts in DSH. Export approved tool calls as local SFT examples.",
+    "detail": "README.md"
+  }
+}

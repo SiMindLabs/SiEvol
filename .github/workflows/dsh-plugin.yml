@@ -4,10 +4,13 @@ on:
   pull_request:
     paths:
       - '.github/workflows/dsh-plugin.yml'
+      - 'LICENSE'
       - 'plugins/dsh/**'
       - 'sievol/**'
       - 'tools/check_dsh_plugin.py'
       - 'tools/dsh-context.mjs'
+      - 'tools/dsh-market.mjs'
+      - 'docs/assets/sievol.svg'
       - 'tests/dsh-plugin.mjs'
       - 'tests/dsh-live/**'
 permissions:
@@ -36,4 +39,8 @@ jobs:
       - run: npm ci --prefix tests/dsh-live --ignore-scripts --no-audit --no-fund
       - run: npm install --prefix local/plugin-dev --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.4
         shell: bash
-      - run: python tools/check_dsh_plugin.py
+      - name: Verify local plugin package
+        run: python tools/check_dsh_plugin.py
+      - name: Validate public preview and DSH index offline
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: python tools/check_dsh_plugin.py --candidate local/release/preview

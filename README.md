@@ -40,13 +40,14 @@ flowchart TD
 - **Evaluation** distinguishes tool errors, step-level feedback, and task outcomes. Reviewers can inspect retries and recovery attempts before assigning credit.
 - **Dataset construction** checks permissions, isolates conflicting targets, and keeps related sessions in the same split. Exported rows contain the prompt, tool definitions, and target calls.
 
+SiEvol replayed all 88 [Terminal-Bench 2.1 trajectories from DeepSeek V4 Flash](https://huggingface.co/datasets/openguardrails/terminal-bench-2.1-deepseek-v4-flash-trajectories), covering 5,744 decisions, including 5,656 tool-call decisions.
+
 ## Try the DSH plugin locally
 
-With DSH 0.3.0-rc.4, Node.js 24.22.3 and Python 3.10+ with SQLite, build the basic plugin from the repository root and install it in the Web profile.
+Requires DSH 0.3.0-rc.4, Node.js 24.22.3, pnpm 10.27.0 and Python 3.10+ with SQLite. Download the plugin and `SHA256SUMS` from [v0.1.0 Preview](https://github.com/SiMindLabs/SiEvol/releases/tag/v0.1.0). Verify the checksum and run this command in the download directory.
 
 ```sh
-python3 plugins/dsh/pack.py
-dsh plugin --profile web add ./local/plugins/simindlabs-sievol-0.1.0.tgz
+dsh plugin --profile web add ./simindlabs-sievol-0.1.0.tgz
 ```
 
 Restart DSH Web and run a task. Use `/sievol` to review the session and `/sievol check` to inspect candidate tool calls. The plugin hashes requests before provider-specific processing. Export requires an explicit tool policy and individual consent. See the [command guide](plugins/dsh/README.md) and [installation tests](docs/trajectory.md#dsh-插件安装验证).
@@ -99,3 +100,7 @@ SiEvol reads logs offline without executing recorded commands. A session alone s
 Detailed guides are currently in Chinese. Start with [decision trajectories](docs/trajectory.md), [feedback and evaluation](docs/evaluation.md), or [SFT review and export](docs/sft-next-tool-call.md).
 
 For development, install Git and Ruff alongside the replay dependencies. Run `make release-check` to test a clean source snapshot and reproduce the synthetic dataset.
+
+## License
+
+The source in this repository and the basic DSH plugin are licensed under [Apache-2.0](LICENSE).

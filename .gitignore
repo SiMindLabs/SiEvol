@@ -27,3 +27,9 @@ _engine*.pyd
 node_modules/
 /dataset/
 .sievol/
+*.sqlite
+*.sqlite3
+*.sqlite*-wal
+*.sqlite*-shm
+*.sqlite*-journal
+*.tgz

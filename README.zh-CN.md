@@ -40,13 +40,14 @@ flowchart TD
 - **反馈评估**分别记录工具异常、步骤反馈和任务验收结果。复核人可以沿着重试和恢复过程，判断各步对结果的贡献。
 - **样本构造**检查数据许可，隔离目标冲突的样本，将有关联的会话划入同一侧。导出内容包括提示上下文、工具定义和目标调用。
 
+SiEvol 已成功回放 [DeepSeek V4 Flash 在 Terminal-Bench 2.1 上的全部 88 条轨迹](https://huggingface.co/datasets/openguardrails/terminal-bench-2.1-deepseek-v4-flash-trajectories)，共覆盖 5,744 次决策，其中 5,656 次为工具调用决策。
+
 ## 在 DSH 会话中试用插件
 
-准备 DSH 0.3.0-rc.4、Node.js 24.22.3 和带 SQLite 的 Python 3.10+。在仓库根目录打包基础版并安装到 Web 配置中。
+准备 DSH 0.3.0-rc.4、Node.js 24.22.3、pnpm 10.27.0 和带 SQLite 的 Python 3.10+。从 [v0.1.0 预览版](https://github.com/SiMindLabs/SiEvol/releases/tag/v0.1.0) 下载安装包和 `SHA256SUMS`，核对校验值后在下载目录运行以下命令。
 
 ```sh
-python3 plugins/dsh/pack.py
-dsh plugin --profile web add ./local/plugins/simindlabs-sievol-0.1.0.tgz
+dsh plugin --profile web add ./simindlabs-sievol-0.1.0.tgz
 ```
 
 重启 DSH Web 后执行一次任务。输入 `/sievol` 复盘决策，输入 `/sievol check` 查看候选。插件会在供应商适配前计算请求摘要。导出需要明确的工具范围和单条授权。详见[命令指南](plugins/dsh/README.md)及[安装验证](docs/trajectory.md#dsh-插件安装验证)。
@@ -101,3 +102,7 @@ SiEvol 离线读取日志，不执行其中的命令。只有会话文件也能�
 - [SFT 样本复核与导出](docs/sft-next-tool-call.md)
 
 开发验证还需安装 Git 和 Ruff。运行 `make release-check` 可在独立源码副本中执行测试并复验合成数据集。
+
+## 许可证
+
+本仓库源码和 DSH 基础插件采用 [Apache-2.0](LICENSE) 许可证。

@@ -1,14 +1,30 @@
-# SiEvol for DeepSeek Harness
+# SiEvol for DeepSeek Harness · Preview
 
-适用于 DSH 0.3.0-rc.4。主机需安装 Node.js（^24.22.3 或 >=26.13.1）和带 SQLite 的 Python 3.10+。插件默认在 Windows 上调用 `python`，其他系统调用 `python3`。也可以在启动 DSH 前设置环境变量 `SIEVOL_PYTHON`，值为 Python 可执行文件的完整路径。
+复盘 Agent 在哪里遇到问题、随后做了什么，再选出值得学习的工具调用。SiEvol 在 DSH 主机上运行，不会自动上传会话或启动训练。
 
-基础包不包含原生扩展。增强包需与操作系统、CPU 架构及 CPython 版本匹配。当前增强包已在 macOS arm64、CPython 3.12 实测。Linux 和 Windows 尚未完成实机验收。若 Python 版本不匹配，复盘命令会提示并返回基础报告。
+**English quick start.** Install the package in the DSH profile you use, restart DSH and run a task. Enter `/sievol` for a decision report or `/sievol check` for candidate tool calls. Command responses are in Chinese. Requires DSH 0.3.0-rc.4, a compatible Node.js runtime, pnpm and Python 3.10+ with SQLite.
 
-在安装包所在目录执行以下命令，然后重启 DSH Web，在会话输入框中输入命令。终端版请将 profile 改为 `tui`。
+Use `/sievol review 19` with your own decision number. Verify the original input, tools and arguments before granting local use. Set an explicit training scope, for example `/sievol policy allow read`. Only `/sievol export 19` writes a training example. The JSONL file contains the original context, tool definitions and target call. Revoking consent does not delete earlier exports. Use in a trusted personal session.
+
+## 安装与卸载
+
+适用于 DSH 0.3.0-rc.4。主机需安装 Node.js（^24.22.3 或 >=26.13.1）、pnpm（已验证 10.27.0）和带 SQLite 的 Python 3.10+。插件默认在 Windows 上调用 `python`，其他系统调用 `python3`。也可以在启动 DSH 前设置环境变量 `SIEVOL_PYTHON`，值为 Python 可执行文件的完整路径。
+
+基础包不包含原生扩展。增强包需与操作系统、CPU 架构及 CPython 版本匹配。当前增强包已在 macOS arm64、CPython 3.12 实测。基础版已通过 Linux、Windows 和 macOS 的脚本化安装与导出验证。若 Python 版本不匹配，复盘命令会提示并返回基础报告。
+
+从 [GitHub Releases](https://github.com/SiMindLabs/SiEvol/releases/tag/v0.1.0) 下载基础版安装包和 `SHA256SUMS`。核对 SHA-256 后，在下载目录执行以下命令。
 
 ```sh
 dsh plugin --profile web add ./simindlabs-sievol-0.1.0.tgz
 ```
+
+也可在源码仓库根目录运行 `python3 plugins/dsh/pack.py`，然后进入 `local/plugins/` 执行上面的安装命令。
+
+安装后重启 DSH Web，在会话输入框中输入 `/sievol help`。终端版请将 profile 改为 `tui`。
+
+卸载时运行 `dsh plugin --profile web remove @simindlabs/sievol` 并重启 DSH。卸载不会删除本地复核记录和已导出的样本。
+
+## 会话命令
 
 - `/sievol` 复盘当前会话的决策和异常。包含兼容的本地增强扩展时还会检查延迟复查。
 - `/sievol check` 检查下一次工具调用的 SFT 样本准入条件，最多预览 5 条暂缓的决策。优先展示有明确测试通过信号且结构完整的决策，再展示其他完整调用、异常和证据缺失项。同一次决策的多个请求合并展示。输入仅统计决策前的消息，目标仅显示动作类型和请求数。执行结果只供复核，不作为训练输入或正确性判定。仅凭会话无法替代独立请求记录、任务策略、人工复核及数据许可。

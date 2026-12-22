@@ -22,6 +22,12 @@ def snapshot(dest):
         if (
             path.parts[0] in {"local", "artifacts", "data", "dataset", "models"}
             or "node_modules" in path.parts
+            or ".sievol" in path.parts
+            or path.suffix.lower()
+            in {".so", ".pyd", ".dylib", ".tgz", ".sqlite", ".sqlite3"}
+            or path.match("*.sqlite*-wal")
+            or path.match("*.sqlite*-shm")
+            or path.match("*.sqlite*-journal")
             or path.name == ".env"
             or path.name.startswith(".env.")
             or (

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SiEvol",
+    "description": "在 DSH 会话中复盘 Agent 决策与异常恢复过程，将复核并授权的工具调用导出为本地 SFT 样本。",
+    "detail": "README.md"
+  }
+}

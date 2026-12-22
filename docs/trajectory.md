@@ -53,3 +53,19 @@ python3 tools/check_dsh_plugin.py
 ```
 
 验证范围包括安装包文件清单、隔离安装、跨会话复核、许可撤销、策略否决、重复导出、正常任务和工具报错后的恢复任务。[跨平台工作流](../.github/workflows/dsh-plugin.yml)验证基础包。原生增强包另用 `--engine` 指定匹配的扩展文件，使用 `--fallback` 指定另一个 Python 版本验证降级。
+
+### 准备 npm 预览包
+
+在完成上面的依赖安装后运行以下命令。生成器只处理基础版，默认本地包、源码目录和带原生扩展的增强包均标记为私有。
+
+```sh
+python3 tools/check_dsh_plugin.py --candidate local/release/0.1.0
+```
+
+验证程序对同一个归档执行隔离安装、命令测试和 npm 离线模拟发布，再用 DSH 解析器核对插件索引与安装目标。输出包括安装包、`SHA256SUMS` 和 `index.template.json`。模板的发布时间留空，不能作为正式索引分发。命令不会上传任何文件。
+
+公开 npm 包可被下载并解包，包含基础版 Python 和 JavaScript 源码。发布前需确认对外分发范围、许可条款、npm 组织权限及候选包摘要。建议首次使用 `preview` 标签。只发布已验收的基础版归档，避免在源码目录直接发布。
+
+发布后将 npm 注册表中该包的完整元数据保存至本地，在同一源码及工具版本下追加 `--registry-file <文件>` 再运行上述命令。验证程序要求注册表中的包名、版本和 SHA-512 完整性摘要与归档匹配，再使用真实发布时间生成 `index.json`。若摘要不匹配，应核查原始发布归档。
+
+DSH 的[自定义插件索引](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.md)需要单独托管。发布索引后，用户需在 DSH 中开启自定义插件索引，并在 Discover 中添加索引地址。也可直接使用带版本号的 npm 包名安装。
