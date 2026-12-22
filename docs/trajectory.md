@@ -19,9 +19,31 @@ python3 -m sievol examples/recovery.jsonl --context
 
 [请求观察器](../plugins/dsh/capture.mjs)在模型调用时计算有序消息和工具定义的摘要。只有同一次尝试完成工具请求并提交模型消息后，才关联会话、决策序号和消息摘要。[样本检查](../sievol/next_tool_call.py)将这些摘要与独立回放的结果比对。核对点位于供应商适配器之前。
 
+## 从测试失败到修复验证
+
+在仓库根目录运行 `python3 -m sievol.report examples/recovery.jsonl`。[合成修复任务](../examples/recovery.jsonl)中的四次决策都调用了 Bash，命令和执行结果揭示了不同的意图。
+
+| 模型输出事件 | 动作 | 复核第 9 号决策时如何使用 |
+| --- | --- | --- |
+| 4 | 运行测试，一项失败 | 失败结果已知，属于决策上下文 |
+| 9 | 请求查看文件 | 经核对和授权后，将工具名和参数作为学习目标 |
+| 14 | 修改文件 | 此时已看到文件内容，需单独评价 |
+| 19 | 重新测试，九项通过 | 只用于事后复核，不能放进第 9 号决策的输入 |
+
+复测通过能说明测试结果发生了变化，无法单独证明每一步都值得模仿。参见[如何核对第 9 号决策的训练样本](sft-next-tool-call.md#从合成会话构造样本)。
+
+## 分析自己的会话
+
+将已获授权的 DSH 会话分别保存为 JSONL 文件。建议放在 Git 忽略的 `local/` 下，避开 `make dsh` 会重建的 `local/dsh/`。以下命令只读取事件，不执行记录中的命令。
+
+```sh
+python3 -m sievol.report local/session.jsonl
+python3 -m sievol local/session.jsonl --bad-cases
+```
+
 ## 单步六元组
 
-以[合成修复任务](../examples/recovery.jsonl)的第 9 号决策为例。
+以修复任务中的第 9 号决策为例。
 
 | 字段 | 含义 |
 | --- | --- |

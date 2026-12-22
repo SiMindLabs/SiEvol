@@ -4,9 +4,10 @@
 
 ## 从合成会话构造样本
 
-在源码根目录运行 `make dsh` 后，使用[修复任务](../examples/recovery.jsonl)核对单步准入。
+完整回放需要 Python 3.10+、Node.js 24、npm 和 Make。首次安装需要访问 npm 包源或使用完整缓存。在仓库根目录运行以下命令，检查[修复任务中的四次决策](trajectory.md#从测试失败到修复验证)。
 
 ```sh
+make dsh
 python3 -m sievol.next_tool_call examples/recovery.jsonl --build \
   --policy examples/sft/alignment-policy.json --scope examples/sft/repair-scope.json \
   --feedback examples/sft/next-tool-feedback.json \
@@ -47,6 +48,8 @@ python3 -m sievol.sft_review local/request.json --apply local/pending.json --out
 未知值不新增判断。应用时重新核对原始输入与证据，将更新后的配置保存为新目录里的 `request.json`。保留原有意见与冲突，不覆盖输入文件。请按实际授权范围使用数据。
 
 ## 划分、导出与复验
+
+运行过 `make dsh` 后，可直接使用[示例清单](../examples/sft/dataset.json)验证整个批次。第一条命令只打印摘要，两个合成任务分别产生一条训练样本和一条评测样本。第二条命令写入新目录，第三条命令复验结果。真实样本可能含有原始消息、工具定义和参数，分享前请核对权限与敏感内容。
 
 ```sh
 python3 -m sievol.sft_dataset examples/sft/dataset.json

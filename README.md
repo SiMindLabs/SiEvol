@@ -1,105 +1,81 @@
-<p align="center"><img src="docs/assets/sievol.svg" width="80" alt=""></p>
+<p align="center"><img src="docs/assets/sievol.svg" width="80" alt="SiEvol"></p>
 <h1 align="center">SiEvol</h1>
 <p align="center"><strong>Learning from experience. Evolving through feedback.</strong></p>
-<p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center">
+  <a href="#quick-start">Quick start</a> · <a href="plugins/dsh/README.md">DSH plugin</a> · <a href="#documentation">Documentation</a> · <a href="https://github.com/SiMindLabs/SiEvol/releases">Releases</a> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-**SiEvol turns agent execution traces into reviewable decisions and training data.** It helps agent developers and post-training researchers decide which actions from a run are worth teaching a model.
+**SiEvol helps you identify which agent decisions are worth learning from and turn reviewed tool calls into post-training data.**
 
-SiEvol’s long-term goal is **agent self-evolution** through model weight updates grounded in real execution feedback. SiEvol works locally with exported **DeepSeek Harness (DSH)** sessions and offers a preview plugin for live sessions. It reconstructs decision context, surfaces recovery attempts, and builds supervised fine-tuning (SFT) datasets for tool calls. Model training and deployment are outside this release.
+An agent can finish a task after several failed attempts. SiEvol reconstructs what the agent knew at each step, shows how it responded to failures, and keeps later outcomes out of training inputs.
 
-## What should the model learn?
+## Core features
 
-An agent runs a failing test, inspects a file, edits it, and runs the test again. Keeping only the final success loses the decision to investigate. Copying every step assumes each action was useful.
+- **[Trajectory Reconstruction](docs/trajectory.md)** — Locate decisions in multi-step traces, identify what each action does, match tool requests to results, and reconstruct the context before and after each decision.
+- **[Decision Value Assessment](docs/evaluation.md)** — Use task constraints, execution feedback, and later observations to assess decisions, examine failures and recovery attempts, and identify actions worth learning from.
+- **[Credit Assignment](docs/evaluation.md#提供判断依据)** — Trace recovery across multiple steps using known action dependencies. Link feedback to individual decisions and tool requests so reviewers can assess each action’s contribution.
+- **[Reward Signal Construction](sievol/evaluation.py)** — Combine rules, model judgments, and human feedback to propose process and outcome rewards. SiEvol withholds scores when evidence conflicts and can [check step scores against independent annotations](sievol/reliability.py).
+- **[Post-training Data Construction](docs/sft-next-tool-call.md)** — Select tool calls for Next Tool Call supervised fine-tuning (SFT), check sample quality and permissions, and build and verify training and evaluation splits.
 
-The [recovery example](examples/recovery.jsonl) shows how SiEvol separates the evidence.
-
-| Event | What happened | How SiEvol uses it |
-| --- | --- | --- |
-| 4 | The agent runs tests. One fails. | The failure is visible before the next decision. |
-| **9** | **The agent requests a file inspection.** | **The reviewed tool name and arguments form the SFT target.** |
-| 14 | The agent edits the file. | The edit is a separate decision with new context. |
-| 19 | The agent reruns the tests. All nine pass. | The result helps reviewers assess the sequence. It stays out of the input at event 9. |
-
-All four decisions use Bash. Learning the tool name alone would miss the difference between inspecting, editing, and verifying.
-
-## How it works
+## Architecture
 
 ```mermaid
-flowchart TD
-    A["DSH session export"] --> B["Reconstruct decision history"]
-    B --> C["Trace actions and recovery attempts"]
+flowchart LR
+    A["Live session"] --> C["Decision trajectory"]
+    B["Session export"] --> C
     C --> D["Decision report"]
-    C --> E["Review tool calls and arguments"]
-    F["Request capture · Policy · Human feedback"] --> E
-    E --> G["Build and verify SFT datasets"]
-    G -.-> H["Planned · Model training and evaluation"]
-    H -.-> I["Future agent runs"]
+    C --> E["Sample review"]
+    F["Request evidence, policy and consent"] --> E
+    E --> G["SFT examples"]
 ```
 
-- **Replay** reconstructs the history and available tools before each model output. Independent request records let you check what the adapter sent.
-- **Evaluation** distinguishes tool errors, step-level feedback, and task outcomes. Reviewers can inspect retries and recovery attempts before assigning credit.
-- **Dataset construction** checks permissions, isolates conflicting targets, and keeps related sessions in the same split. Exported rows contain the prompt, tool definitions, and target calls.
+## Integrations
 
-SiEvol replayed all 88 [Terminal-Bench 2.1 trajectories from DeepSeek V4 Flash](https://huggingface.co/datasets/openguardrails/terminal-bench-2.1-deepseek-v4-flash-trajectories), covering 5,744 decisions, including 5,656 tool-call decisions.
+[DeepSeek Harness (DSH)](plugins/dsh/README.md) is the first agent runtime SiEvol supports. Review a live session through the plugin or analyze an exported trace locally.
 
-## Try the DSH plugin locally
+## Quick start
 
-Requires DSH 0.3.0-rc.4, Node.js 24.22.3, pnpm 10.27.0 and Python 3.10+ with SQLite. Download the plugin and `SHA256SUMS` from [v0.1.0 Preview](https://github.com/SiMindLabs/SiEvol/releases/tag/v0.1.0). Verify the checksum and run this command in the download directory.
+### Analyze a trace offline
 
-```sh
-dsh plugin --profile web add ./simindlabs-sievol-0.1.0.tgz
-```
-
-Restart DSH Web and run a task. Use `/sievol` to review the session and `/sievol check` to inspect candidate tool calls. The plugin hashes requests before provider-specific processing. Export requires an explicit tool policy and individual consent. See the [command guide](plugins/dsh/README.md) and [installation tests](docs/trajectory.md#dsh-插件安装验证).
-
-## Offline quick start
-
-Run from the repository root with Python 3.10+. The first example uses only the standard library and requires no model or GPU.
+From the repository root, run the bundled example with Python 3.10+. It needs only the standard library.
 
 ```sh
 python3 -m sievol.report examples/recovery.jsonl
 ```
 
-The report is currently in Chinese. Look for the sequence `4 → 9 → 14 → 19`. For structured JSON, run `python3 -m sievol examples/recovery.jsonl --decisions`.
+All four calls use Bash. The report distinguishes their roles and highlights the sequence for review.
 
-### Build a sample dataset
+> 4 Test (failed) → 9 Inspect → 14 Edit → 19 Retest
 
-Full context replay requires Node.js 24, npm, and Make. The first install needs access to the npm registry or a populated cache.
+The report is in Chinese. For structured JSON, run `python3 -m sievol examples/recovery.jsonl --decisions`.
 
-```sh
-make dsh
-python3 -m sievol.sft_dataset examples/sft/dataset.json
-```
+### Install the DSH plugin
 
-The two synthetic tasks yield one training example and one evaluation example. The command prints a summary. To write and verify the dataset, use a new output directory.
+Tested with DSH 0.3.0-rc.4, Node.js 24.22.3, pnpm 10.27.0 and Python 3.10+ with SQLite. Download the archive and `SHA256SUMS` from [v0.1.0 Preview](https://github.com/SiMindLabs/SiEvol/releases/tag/v0.1.0), verify the checksum, then run this in the download directory.
 
 ```sh
-python3 -m sievol.sft_dataset examples/sft/dataset.json --export local/demo
-python3 -m sievol.sft_dataset examples/sft/dataset.json --verify local/demo
+dsh plugin --profile web add ./simindlabs-sievol-0.1.0.tgz
 ```
 
-### Inspect your own session
+Restart DSH Web and run a task that uses a tool. Enter `/sievol` to review the session or `/sievol check` to inspect sample eligibility. Export requires explicit approval and may include sensitive conversation content.
 
-Save one authorized DSH export per JSONL file. Keep private files under the Git-ignored `local/` directory, outside `local/dsh/`, which `make dsh` rebuilds.
+## Validation
 
-```sh
-python3 -m sievol.report local/session.jsonl
-python3 -m sievol local/session.jsonl --bad-cases
-```
-
-SiEvol reads logs offline without executing recorded commands. A session alone supports analysis. SFT export also requires independent request evidence, task policy, permission, and review. Previews and datasets can contain sensitive text.
+SiEvol replayed **88 of 88** [DeepSeek V4 Flash trajectories on Terminal-Bench 2.1](https://huggingface.co/datasets/openguardrails/terminal-bench-2.1-deepseek-v4-flash-trajectories), covering **5,744 decisions** including 5,656 tool-call decisions. These counts measure replay coverage only.
 
 ## Roadmap
 
-1. Extend replay validation across more tasks and agent runtimes.
-2. Measure how well decision reviews identify useful training examples.
-3. Train and evaluate models on held-out tasks to test whether learned behavior improves.
+Our goal is **agent self-evolution** through model weight updates grounded in execution feedback. The current release ends at dataset construction.
+
+1. Validate replay across more tasks and agent runtimes.
+2. Measure how reliably review identifies useful decisions.
+3. Fine-tune models on reviewed examples and evaluate behavior on held-out tasks.
 
 ## Documentation
 
-Detailed guides are currently in Chinese. Start with [decision trajectories](docs/trajectory.md), [feedback and evaluation](docs/evaluation.md), or [SFT review and export](docs/sft-next-tool-call.md).
+[Recovery walkthrough](docs/trajectory.md#从测试失败到修复验证) · [Feedback and evaluation](docs/evaluation.md) · [Dataset export and verification](docs/sft-next-tool-call.md#划分导出与复验)
 
-For development, install Git and Ruff alongside the replay dependencies. Run `make release-check` to test a clean source snapshot and reproduce the synthetic dataset.
+Detailed guides are in Chinese. See [Contributing](CONTRIBUTING.md) for development checks and [Security](SECURITY.md) for private reporting.
 
 ## License
 
