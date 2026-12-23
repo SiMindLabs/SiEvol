@@ -1,15 +1,17 @@
 """One model output per decision. Execution evidence is never model input."""
 
+import hashlib
 from bisect import bisect_right
 from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
 from .feedback import unreviewed
-from .paths import HistoryBoundary, adjacent_file_hints, analyze_paths
+from .paths import HistoryBoundary, adjacent_file_hints, analyze_paths, review_paths
 from .recovery import shell_chains
-from .semantics import Attempt, Intent, MatchKey, annotate
-from .trace import index_execution
-from .trajectory import SCHEMA, State, Transition, TurnEnd, link_transitions
+from .semantics import UNMAPPED_TOOL, Attempt, Intent, MatchKey, annotate
+from .trace import ToolAction, ToolObservation, index_execution
+from .trajectory import SCHEMA, State, Trajectory, Transition, TurnEnd, link_transitions
 
 
 @dataclass(frozen=True)
@@ -39,9 +41,9 @@ class Request:
     block: int
     call_id: str
     name: str
-    arguments_valid: bool
-    intent: Intent
-    match: MatchKey | None
+    arguments_valid: bool | None  # None for tools with a non-JSON input contract.
+    intent: Intent = UNMAPPED_TOOL
+    match: MatchKey | None = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,79 @@ class Decision:
     interrupted: bool
     model_ref: str | None = None
     policy_ref: str | None = None
+
+
+# A boundary may share the coordinate of the event it precedes.
+ExecutionEvent = Decision | ToolAction | ToolObservation | HistoryBoundary | TurnEnd
+
+
+def build_trajectory(
+    lines: Iterable[str],
+    *,
+    source: str,
+    decode: Callable[[Iterator[str]], Iterable[ExecutionEvent]],
+) -> Trajectory:
+    """Bind a single-pass event decoder to the complete original session."""
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("missing trajectory source")
+    digest = hashlib.sha256()
+
+    def original():
+        for line in lines:
+            digest.update(line.rstrip("\r\n").encode("utf-8") + b"\n")
+            yield line
+
+    stream = original()
+    report = project_decisions(decode(stream))
+    if next(stream, None) is not None:
+        raise ValueError("decoder left unread session data")
+    return {"source": source, "trace_id": "sha256:" + digest.hexdigest(), **report}
+
+
+def _ordered(events: Iterable[ExecutionEvent]) -> Iterator[ExecutionEvent]:
+    minimum = 0
+    last_boundary = None
+    closed = set()
+    for event in events:
+        if not isinstance(event, ExecutionEvent):
+            raise ValueError("unknown execution event")
+        seq = event.seq
+        if type(seq) is not int or seq < minimum:
+            raise ValueError("invalid execution event order")
+        if isinstance(event, HistoryBoundary):
+            if seq == last_boundary:
+                raise ValueError("duplicate history boundary")
+            last_boundary = minimum = seq
+            yield event
+            continue
+        minimum = seq + 1
+        if type(event.turn) is not int or event.turn < 0:
+            raise ValueError(f"event {seq}: invalid turn")
+        if event.turn in closed and isinstance(event, (Decision, TurnEnd)):
+            raise ValueError(f"event {seq}: turn already ended")
+        if isinstance(event, TurnEnd):
+            closed.add(event.turn)
+        if not isinstance(event, TurnEnd) or event.step is not None:
+            if type(event.step) is not int or event.step < 0:
+                raise ValueError(f"event {seq}: invalid step")
+        if isinstance(event, Decision):
+            start = event.state.step_start_seq
+            if start is not None and (type(start) is not int or not 0 <= start < seq):
+                raise ValueError(f"event {seq}: invalid step boundary")
+            last = -1
+            for request in event.requests:
+                if type(request.block) is not int or request.block <= last:
+                    raise ValueError(f"event {seq}: invalid request block order")
+                _check_call_id(seq, request.call_id)
+                last = request.block
+        if isinstance(event, (ToolAction, ToolObservation)):
+            _check_call_id(seq, event.call_id)
+        yield event
+
+
+def _check_call_id(seq, call_id):
+    if not isinstance(call_id, str) or not call_id.strip():
+        raise ValueError(f"event {seq}: missing call ID")
 
 
 def _prior_attempts(
@@ -92,14 +167,14 @@ def _prior_attempts(
     return attempts
 
 
-def project_decisions(events):
+def project_decisions(events: Iterable[ExecutionEvent]):
     """Match only explicit request IDs in the same turn and step."""
     decisions = []
     barriers = []
     endings = {}
 
     def executions():
-        for event in events:
+        for event in _ordered(events):
             if isinstance(event, HistoryBoundary):
                 barriers.append(event.seq)
             elif isinstance(event, TurnEnd):
@@ -225,6 +300,7 @@ def project_decisions(events):
         "transitions": rows,
         "unmatched_execution": unmatched,
         "path_analysis": {
+            **review_paths(decisions, results, barriers),
             **analyze_paths(decisions, starts, results, barriers),
             "shell_chains": shell_chains(decisions, rows, starts, barriers),
             "file_hint_links": adjacent_file_hints(decisions, rows, starts, results),

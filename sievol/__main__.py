@@ -2,13 +2,13 @@ import argparse
 import json
 from pathlib import Path
 
+from .adapter import open_trace, runtime_adapter
 from .audit import audit
 from .bad_cases import bad_cases
 from .benchmark import benchmark
 from .credit import review_packet
 from .candidates import tool_selection_candidates
-from .dsh import analyze, analyze_decisions
-from .dsh_context import analyze_context, analyze_for_policy
+from .dsh import analyze
 from .evaluation import evaluate
 from .evidence import read_evidence
 from .feedback import with_feedback
@@ -18,13 +18,14 @@ from .sft_split import split_from_file
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Inspect DSH traces and SFT candidates"
+        description="Inspect agent traces and DSH SFT candidates"
     )
     parser.add_argument(
         "session",
         type=Path,
         help="session JSONL, --audit directory or --sft-split request JSON",
     )
+    parser.add_argument("--runtime", choices=("dsh", "codex"), default="dsh")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--benchmark",
@@ -39,9 +40,7 @@ def main():
     )
     mode.add_argument(
         "--decisions",
-        dest="analyze",
-        action="store_const",
-        const=analyze_decisions,
+        action="store_true",
         help="group requests by model output",
     )
     mode.add_argument(
@@ -56,9 +55,7 @@ def main():
     )
     mode.add_argument(
         "--context",
-        dest="analyze",
-        action="store_const",
-        const=analyze_context,
+        action="store_true",
         help="replay decision contexts with the optional DSH runtime",
     )
     mode.add_argument(
@@ -103,7 +100,6 @@ def main():
     parser.add_argument(
         "--scope", type=Path, help="trace-bound task and stage assignments for --policy"
     )
-    parser.set_defaults(analyze=analyze)
     args = parser.parse_args()
     if bool(args.policy) != bool(args.scope) or (
         args.policy and (not args.evaluate or args.review_steps)
@@ -115,15 +111,22 @@ def main():
         parser.error("--review-steps requires --evaluate or --benchmark")
     if args.judge and not args.evaluate:
         parser.error("--judge requires --evaluate")
-    if args.bad_cases or args.evaluate:
-        args.analyze = analyze_decisions
+    adapter = runtime_adapter(args.runtime)
+    if args.runtime == "codex" and (
+        args.audit or args.sft_split or args.sft_candidates or args.context
+    ):
+        parser.error("Codex supports offline decision analysis without replay or SFT")
+    decisions = (
+        args.decisions or args.bad_cases or args.evaluate or args.runtime == "codex"
+    )
+    basic = not decisions and not args.context
     if args.attributions and not (args.bad_cases or args.evaluate):
         parser.error("--attributions requires --bad-cases or --evaluate")
-    if args.dependencies and args.analyze is analyze:
+    if args.dependencies and basic:
         parser.error(
             "--dependencies requires --decisions or --context, --bad-cases or --evaluate"
         )
-    if args.feedback and args.analyze is analyze and not args.sft_candidates:
+    if args.feedback and basic and not args.sft_candidates:
         parser.error(
             "--feedback requires --decisions, --context, --evaluate, --bad-cases or --sft-candidates"
         )
@@ -131,7 +134,7 @@ def main():
         parser.error("--review requires --sft-candidates")
     try:
         if args.benchmark:
-            batch = benchmark(args.session, args.benchmark)
+            batch = benchmark(args.session, args.benchmark, adapter=adapter)
             if args.review_steps:
                 batch = [
                     review_packet(r) for r in batch["records"] if r["credit"]["windows"]
@@ -145,13 +148,17 @@ def main():
             print(json.dumps(split_from_file(args.session), indent=2))
             return
         policy = read_evidence(args.policy) if args.policy else None
-        with args.session.open(encoding="utf-8") as stream:
+        with open_trace(args.session) as stream:
             if args.evaluate:
-                report = analyze_for_policy(stream, policy)
+                report = adapter.analyze_for_policy(stream, policy)
             elif args.sft_candidates:
-                report = analyze_context(stream, report_unavailable=True)
+                report = adapter.analyze_context(stream, report_unavailable=True)
+            elif args.context:
+                report = adapter.analyze_context(stream)
+            elif decisions:
+                report = adapter.analyze_decisions(stream)
             else:
-                report = args.analyze(stream)
+                report = analyze(stream)
         if args.dependencies:
             document = read_evidence(args.dependencies)
             report = with_dependencies(report, document)

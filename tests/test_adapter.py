@@ -1,0 +1,144 @@
+"""Runtime-independent reconstruction with a synthetic, non-DSH event stream."""
+
+import hashlib
+import io
+import unittest
+from unittest.mock import patch
+
+from sievol.adapter import TraceAdapter
+from sievol.decision import Decision, Request, StateRef
+from sievol.report import session_report, single_report
+from sievol.shell import bash_intent, bash_match
+from sievol.shell_result import ShellResult
+from sievol.trace import ToolAction, ToolObservation
+
+
+def decode(lines):
+    for i, line in enumerate(lines):
+        command, outcome = line.strip().split("|")
+        key = bash_match({"cmd": command}, command_field="cmd")
+        req = Request(0, "call", "run_command", True, bash_intent(command), key)
+        seq = 4 * i + 1
+        yield Decision(seq, 1, i, StateRef(seq - 1), (req,), False)
+        yield ToolAction(seq + 1, 1, i, req.call_id, req.name, True, key)
+        evidence = dict(
+            source="demo",
+            exit_code=int(outcome == "failed"),
+            test_summary=outcome,
+            timeout_hint=False,
+            clipped_hint=False,
+        )
+        yield ToolObservation(
+            seq + 2,
+            1,
+            i,
+            req.call_id,
+            "no_error_reported",
+            shell=ShellResult(evidence, None),
+        )
+
+
+def snapshot():
+    return dict(
+        before_seq=1,
+        messages=[dict(seq=0, role="user")],
+        header_seq=None,
+        tools_ref=None,
+        tool_scope="unknown",
+        tool_count=None,
+        snapshot_ref="demo",
+        declared_tool_indices=[None],
+    )
+
+
+class AdapterTests(unittest.TestCase):
+    def test_recovery_uses_shell_evidence_not_tool_name(self):
+        adapter = TraceAdapter("demo", decode)
+        lines = ["pytest -q|failed", "cat file|unknown", "pytest -q|passed"]
+        trace = adapter.analyze_decisions(lines)
+        self.assertEqual(trace["source"], "demo")
+        (chain,) = trace["path_analysis"]["shell_chains"]
+        self.assertEqual(
+            [f["kind"] for f in chain["followups"]], ["inspection", "test_recheck"]
+        )
+        self.assertEqual(chain["outcome"], "recheck_passed")
+        self.assertNotIn("dsh.", str(trace))
+        self.assertEqual(
+            trace["transitions"][0]["action"]["requests"][0]["name"], "run_command"
+        )
+        with patch("sievol.report._load_engine") as engine:
+            self.assertEqual(
+                session_report(trace), single_report(lines, adapter=adapter)
+            )
+            engine.assert_not_called()
+
+    def test_retry_and_test_scope(self):
+        trace = TraceAdapter("demo", decode).analyze_decisions(
+            ["cat file|failed", "cat file|unknown"]
+        )
+        self.assertEqual(
+            trace["path_analysis"]["shell_chains"][0]["followups"][0]["kind"], "retry"
+        )
+
+        def key(folder, count):
+            return bash_match(
+                {"cmd": f"pytest -q | tail -{count}", "cwd": folder},
+                command_field="cmd",
+            ).test_key
+
+        self.assertIsNotNone(key("a", 5))
+        self.assertEqual(key("a", 5), key("a", 10))
+        self.assertNotEqual(key("a", 5), key("b", 5))
+
+    def test_replay_uses_prepared_stream_but_id_binds_original(self):
+        view = snapshot()
+        seen = io.StringIO()
+
+        def replay(text, **options):
+            self.assertEqual(text, "cat file|unknown\n")
+            self.assertTrue(options["verify_source"])
+            return [dict(view, reward=1, training_eligible=True, completion="future")]
+
+        adapter = TraceAdapter(
+            "demo",
+            decode,
+            prepare=lambda lines: (line.lower() for line in lines),
+            replay=replay,
+        )
+        trace = adapter.analyze_context(
+            iter(["CAT FILE|unknown\r\n"]), verify_source=True, replay_input=seen
+        )
+        self.assertEqual(seen.getvalue(), "cat file|unknown\n")
+        self.assertEqual(
+            trace["trace_id"],
+            "sha256:" + hashlib.sha256(b"CAT FILE|unknown\n").hexdigest(),
+        )
+        row = trace["transitions"][0]
+        self.assertEqual(row["state"]["visibility"], "replayed")
+        self.assertFalse(row["state"]["training_eligible"])
+        for key in ("completion", "reward", "declared_tool_indices"):
+            self.assertNotIn(key, row["state"])
+
+    def test_no_replay_is_explicit(self):
+        adapter = TraceAdapter("demo", decode)
+        lines = ["cat file|unknown"]
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            adapter.analyze_context(lines)
+        report = adapter.analyze_for_policy(
+            lines, {"rules": [{"evaluator": "objective_alignment"}]}
+        )
+        self.assertFalse(report["context_replayed"])
+        self.assertFalse(report["transitions"][0]["state"]["training_eligible"])
+
+    def test_invalid_snapshots_cannot_fall_back_to_verified(self):
+        for views in (
+            [],
+            [{}],
+            [dict(snapshot(), messages=[dict(seq=1, role="user")])],
+            [dict(snapshot(), declared_tool_indices=[])],
+            [dict(snapshot(), declared_tool_indices=[1], tool_count=1)],
+        ):
+            with self.subTest(views=views), self.assertRaises(ValueError):
+                TraceAdapter(
+                    "demo", decode, replay=lambda *a, **kw: views
+                ).analyze_context(["cat file|unknown"], report_unavailable=True)

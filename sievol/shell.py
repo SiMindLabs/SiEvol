@@ -6,7 +6,8 @@ import re
 import shlex
 import warnings
 
-from .semantics import ActionPart, FileHint, Intent
+from .evidence import digest
+from .semantics import ActionPart, FileHint, Intent, MatchKey
 
 # Keep quoted words separate from shell operators. Unsupported control flow
 # invalidates the parse rather than turning arbitrary script text into commands.
@@ -387,7 +388,22 @@ def _classify(argv, writes, body, piped, files):
     return [("execute", "bash.other")]
 
 
-def bash_intent(command):
+def bash_match(args, *, command_field="command"):
+    """Preserve all execution options when comparing commands and test scopes."""
+    command = args.get(command_field)
+    if not isinstance(command, str):
+        return None
+    test_key = None
+    if comparable_test(command):
+        # Only the trailing display count can differ, never the test selectors.
+        normalized = re.sub(
+            r"\|[ \t]*tail[ \t]+-(?:n[ \t]+)?[0-9]+[ \t]*\Z", "|tail", command
+        )
+        test_key = digest({**args, command_field: normalized})
+    return MatchKey(None, digest(args), opaque=True, test_key=test_key, is_shell=True)
+
+
+def bash_intent(command, *, rule_prefix="bash"):
     parts = []
     hints = []
     program_key = None
@@ -430,7 +446,7 @@ def bash_intent(command):
         role = "verify"
     elif kinds == {"diagnose"}:
         role = "diagnose"
-    rule = "dsh.test_command" if role == "verify" else "dsh.shell"
+    rule = f"{rule_prefix}.test_command" if role == "verify" else f"{rule_prefix}.shell"
     return Intent(
         "execute", role, "unknown", rule, tuple(parts), tuple(hints), program_key
     )

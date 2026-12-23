@@ -81,7 +81,7 @@ def _process_votes(report, judge, metrics):
         for action, _ in paired_requests(row):
             block = action["block"]
             targets[seq].add(block)
-            if not action["arguments_valid_json"]:
+            if action["arguments_valid_json"] is False:
                 votes[seq, block, "arguments"].append(
                     dict(source="invalid_json", verdict="contradicted")
                 )

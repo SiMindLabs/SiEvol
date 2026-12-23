@@ -35,9 +35,9 @@ def _step(decision, row, starts, cuts, next_boundary):
     request = decision.requests[0]
     start = starts.get((decision.turn, decision.step, request.call_id))
     if (
-        (request.name != "bash" and request.intent.operation != "write")
-        or not start
+        not start
         or not request.match
+        or (not request.match.is_shell and request.intent.operation != "write")
         or start.match != request.match
     ):
         return None
@@ -55,7 +55,7 @@ def _step(decision, row, starts, cuts, next_boundary):
         signals,
         shell.get("exit_code"),
         shell.get("test_summary") == "passed" and not signals,
-        request.name == "bash",
+        request.match.is_shell,
         request.match.test_key,
     )
 

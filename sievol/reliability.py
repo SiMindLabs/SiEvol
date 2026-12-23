@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
-from .dsh_context import analyze_for_policy
+from .dsh import DSH
 from .evaluation import evaluate
 from .evidence import document_id, read_evidence
 from .policy import review_dimensions
@@ -230,7 +230,16 @@ def _take(index, trace):
     return index.pop(trace)
 
 
-def run(session, *, reference=None, judge=None, policy=None, scope=None, evaluators=()):
+def run(
+    session,
+    *,
+    reference=None,
+    judge=None,
+    policy=None,
+    scope=None,
+    evaluators=(),
+    adapter=DSH,
+):
     """Build a blank template or score held-out labels after replay without feedback."""
     evaluators = tuple(evaluators)
     if (policy is None) != (scope is None) or (evaluators and policy is None):
@@ -244,7 +253,7 @@ def run(session, *, reference=None, judge=None, policy=None, scope=None, evaluat
     predictions = {}
     for path in paths:
         with path.open(encoding="utf-8") as stream:
-            report = analyze_for_policy(
+            report = adapter.analyze_for_policy(
                 stream, policy if reference is not None else None
             )
         trace = report["trace_id"]

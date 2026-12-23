@@ -1,20 +1,21 @@
 """Read one ordered JSONL stream of DSH SessionEvent objects."""
 
-import hashlib
 import json
+import os
 import subprocess
 from collections import Counter
 from itertools import chain
 from pathlib import Path
 
-from .decision import Decision, Request, StateRef, project_decisions
+from .adapter import TraceAdapter
+from .decision import Decision, Request, StateRef
 from .dsh_tools import classify, failure_signal, match_key, output_resources, readback
-from .evidence import document_id
+from .evidence import document_id, reject_constant
 from .paths import HistoryBoundary
 from .shell import requests_pytest
 from .shell_result import shell_result
 from .trace import ToolAction, ToolObservation, project
-from .trajectory import Trajectory, TurnEnd
+from .trajectory import TurnEnd
 
 
 _TURN_END = {
@@ -34,10 +35,6 @@ class DshRuntimeUnavailable(ValueError):
 
 class DshConversionError(ValueError):
     """An older export cannot be converted with the original coordinates."""
-
-
-def reject_constant(_):
-    raise ValueError("non-JSON number")
 
 
 def field(obj, key, kind):
@@ -319,21 +316,42 @@ def analyze(lines):
     }
 
 
-def analyze_decisions(lines, *, replay_input=None) -> Trajectory:
-    digest = hashlib.sha256()
+def decode_events(lines):
+    return read_events(lines, Counter(), include_decisions=True)
 
-    def source_lines():
-        for line in lines:
-            normalized = line.rstrip("\r\n")
-            digest.update(normalized.encode("utf-8") + b"\n")
-            yield line
 
-    def events():
-        # Bind reviews to the original export, replay only the interpreted events.
-        for line in _session_events(source_lines()):
-            if replay_input is not None:
-                replay_input.write(line.rstrip("\r\n") + "\n")
-            yield line
+REPLAY = Path(__file__).resolve().parents[1] / "tools/dsh-context.mjs"
 
-    report = project_decisions(read_events(events(), Counter(), include_decisions=True))
-    return {"source": "dsh", "trace_id": "sha256:" + digest.hexdigest(), **report}
+
+def _replay(source, *, split_keys, verify_source):
+    command = [os.environ.get("SIEVOL_NODE", "node"), str(REPLAY)]
+    if verify_source:
+        command.append("--verify-source")
+    if split_keys:
+        command.append("--split-keys")
+    try:
+        replay = subprocess.run(
+            command,
+            input=source.encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        raise DshRuntimeUnavailable("context replay requires Node.js") from None
+    if replay.returncode == 2:
+        raise DshRuntimeUnavailable(
+            "install the optional DSH packages under local/dsh (README.md)"
+        )
+    if replay.returncode:
+        if replay.returncode == 1:
+            # Allow the candidate audit to list exclusions, never partial snapshots.
+            return None
+        raise ValueError(
+            "DSH replay failed: use a complete, contiguous SessionEvent log "
+            "without unsupported message projections"
+        )
+    return json.loads(replay.stdout)
+
+
+DSH = TraceAdapter("dsh", decode_events, prepare=_session_events, replay=_replay)
+analyze_decisions = DSH.analyze_decisions

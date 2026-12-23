@@ -315,3 +315,64 @@ def adjacent_file_hints(decisions, rows, starts, results):
                     links.append(link)
         previous = current if row["next_state"] else {}
     return links
+
+
+def review_paths(decisions, results, barriers):
+    """Retrospective coordinates only. A later output need not have seen a return."""
+    if not any(result.status == "result_only" for result in results.values()):
+        return {}
+    cuts = sorted([*barriers, *(d.seq for d in decisions if d.interrupted)])
+    positions = [d.seq for d in decisions]
+    followups = []
+    candidates = []
+    latest = {}
+    for decision in decisions:
+        if decision.interrupted:
+            continue
+        segment = bisect_right(cuts, decision.seq)
+        for request in decision.requests:
+            key = decision.turn, decision.step, request.call_id
+            result = results.get(key)
+            # Only exact tool and input equality, including execution options.
+            # Overlapping requests supersede the reference without a retry claim.
+            if request.match is not None and request.arguments_valid is True:
+                identity = (
+                    decision.turn,
+                    segment,
+                    request.name,
+                    request.match.arguments,
+                )
+                prior = latest.get(identity)
+                if prior is not None and prior.seq < decision.seq:
+                    candidates.append(
+                        dict(
+                            from_result_seq=prior.seq,
+                            to_decision_seq=decision.seq,
+                            block=request.block,
+                            basis="same_tool_and_arguments",
+                            hypothesis="repeat_candidate",
+                        )
+                    )
+                latest[identity] = (
+                    result if result and result.status == "result_only" else None
+                )
+            if not result or result.status != "result_only":
+                continue
+            # A parallel sibling emitted before this result cannot be its follow-up.
+            index = bisect_right(positions, result.seq)
+            if index == len(decisions):
+                continue
+            target = decisions[index]
+            if (
+                target.turn != decision.turn
+                or bisect_right(cuts, target.seq) != segment
+            ):
+                continue
+            followups.append(
+                dict(
+                    request_seq=decision.seq,
+                    result_seq=result.seq,
+                    first_later_output_seq=target.seq,
+                )
+            )
+    return {"review": {"observed_order": followups, "hypotheses": candidates}}

@@ -18,6 +18,7 @@ class MatchKey:
     snapshot_kind: str | None = None
     opaque: bool = False
     test_key: bytes | None = None
+    is_shell: bool = False
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,9 @@ class Intent:
     parts: tuple[ActionPart, ...] = ()
     files: tuple[FileHint, ...] = ()
     program_key: bytes | None = None
+
+
+UNMAPPED_TOOL = Intent("unknown", "unknown", "unknown", "unmapped_tool")
 
 
 @dataclass(frozen=True)

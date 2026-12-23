@@ -1,8 +1,22 @@
+import hashlib
 import json
+from dataclasses import replace
 import unittest
 from pathlib import Path
 
+from sievol.checks import check_execution
+from sievol.decision import (
+    Decision,
+    Request,
+    StateRef,
+    build_trajectory,
+    project_decisions,
+)
 from sievol.dsh import analyze_decisions
+from sievol.paths import HistoryBoundary
+from sievol.semantics import Intent
+from sievol.trace import ToolAction, ToolObservation
+from sievol.trajectory import TurnEnd
 
 
 class DecisionTests(unittest.TestCase):
@@ -128,3 +142,99 @@ class DecisionTests(unittest.TestCase):
             self.report(),
             analyze_decisions(json.dumps(e) + "\r\n" for e in self.events),
         )
+
+
+class ExecutionContractTests(unittest.TestCase):
+    def setUp(self):
+        intent = Intent("read", "explore", "read_only", "example.inspect")
+        self.request = Request(0, "a", "inspect", True, intent, None)
+        self.first = Decision(1, 1, 1, StateRef(0), (self.request,), False)
+        self.start = ToolAction(2, 1, 1, "a", "inspect", True)
+        self.result = ToolObservation(3, 1, 1, "a", "no_error_reported")
+        self.last = Decision(8, 1, 2, StateRef(7), (), False)
+
+    def test_single_pass_source_and_parallel_results(self):
+        second = replace(self.request, block=2, call_id="b")
+        events = [
+            replace(self.first, requests=(self.request, second)),
+            self.start,
+            replace(self.start, seq=3, call_id="b"),
+            replace(self.result, seq=4, call_id="b"),
+            replace(self.result, seq=5),
+            self.last,
+            HistoryBoundary(9),
+            TurnEnd(9, 1, 2, "completed", "finished", True),
+        ]
+        lines = (f"{i}\r\n" for i in range(len(events)))
+        report = build_trajectory(
+            lines,
+            source="demo",
+            decode=lambda stream: (events[int(line)] for line in stream),
+        )
+        self.assertEqual(report["source"], "demo")
+        digest = hashlib.sha256(b"0\n1\n2\n3\n4\n5\n6\n7\n").hexdigest()
+        self.assertEqual(report["trace_id"], "sha256:" + digest)
+        first, last = report["transitions"]
+        self.assertEqual([o["seq"] for o in first["observation"]], [5, 4])
+        self.assertEqual(first["next_state"], {"decision_seq": 8})
+        self.assertEqual(last["done"], "completed")
+        self.assertFalse(report["context_replayed"])
+        self.assertIsNone(first["reward"])
+
+    def test_no_invented_start_or_training_permission(self):
+        observed = replace(self.result, status="result_only")
+        report = project_decisions([self.first, observed, self.last])
+        row = report["transitions"][0]
+        self.assertEqual(
+            row["observation"],
+            [dict(block=0, start_seq=None, seq=3, status="result_only")],
+        )
+        self.assertFalse(row["quality"]["execution_complete"])
+        self.assertFalse(row["state"]["training_eligible"])
+        self.assertIsNone(row["next_state"])
+        self.assertEqual(check_execution(row), ["incomplete_execution"])
+        with self.assertRaisesRegex(ValueError, "already started"):
+            project_decisions([self.first, self.start, observed])
+        with self.assertRaisesRegex(ValueError, "unmatched result"):
+            project_decisions([self.first, self.result])
+
+    def test_history_cut_or_unknown_boundary_prevents_link(self):
+        for tail in (
+            [HistoryBoundary(8), self.last],
+            [replace(self.last, state=StateRef(None))],
+        ):
+            report = project_decisions([self.first, self.start, self.result, *tail])
+            self.assertIsNone(report["transitions"][0]["next_state"])
+
+    def test_invalid_coordinates(self):
+        for events in (
+            [self.first, self.first],
+            [self.last, self.first],
+            [replace(self.first, state=StateRef(1))],
+            [
+                replace(
+                    self.first,
+                    requests=(self.request, replace(self.request, call_id="b")),
+                )
+            ],
+            [replace(self.start, call_id="")],
+            [TurnEnd(6, 1, 1, "completed", "finished", True), self.last],
+            [object()],
+        ):
+            with self.subTest(events=events), self.assertRaises(ValueError):
+                project_decisions(events)
+
+    def test_unmapped_request_retains_identity_without_inferred_intent(self):
+        request = Request(0, "a", "custom_read", True)
+        report = project_decisions([replace(self.first, requests=(request,))])
+        action = report["transitions"][0]["action"]["requests"][0]
+        self.assertEqual(action["name"], "custom_read")
+        self.assertEqual(action["semantics"]["operation"], "unknown")
+
+    def test_reject_partial_digest(self):
+        with self.assertRaisesRegex(ValueError, "unread"):
+            build_trajectory(
+                ["one", "two"],
+                source="demo",
+                decode=lambda lines: [self.first] if next(lines) else [],
+            )

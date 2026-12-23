@@ -52,7 +52,8 @@ def index_execution(events):
         else:
             if key in observations:
                 raise ValueError(f"event {event.seq}: duplicate result")
-            if event.status == "not_started":
+            # A result-only log attests to a return, not to a recorded start.
+            if event.status in ("not_started", "result_only"):
                 if key in actions:
                     raise ValueError(f"event {event.seq}: call already started")
             elif key not in actions:

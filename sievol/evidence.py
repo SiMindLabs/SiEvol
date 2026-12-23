@@ -20,6 +20,14 @@ def read_evidence(path):
     return document
 
 
-def document_id(document):
+def reject_constant(_):
+    raise ValueError("non-JSON number")
+
+
+def digest(document) -> bytes:
     encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
-    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+    return hashlib.sha256(encoded).digest()
+
+
+def document_id(document):
+    return "sha256:" + digest(document).hex()

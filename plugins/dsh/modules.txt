@@ -1,4 +1,5 @@
 __init__.py
+adapter.py
 alignment.py
 analysis.py
 bad_cases.py

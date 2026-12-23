@@ -5,13 +5,13 @@ import hashlib
 import io
 
 from .credit import summarize_credit
-from .dsh import analyze_decisions
+from .dsh import DSH
 from .evaluation import evaluate
 from .evidence import document_id
 from .feedback import with_feedback
 
 
-def _load(path, snapshot):
+def _load(path, snapshot, adapter):
     source = path.read_bytes()
     if source != (snapshot / path.name).read_bytes():
         raise ValueError("snapshot mismatch")
@@ -19,7 +19,9 @@ def _load(path, snapshot):
     value = raw.strip()
     if value not in (b"0", b"1"):
         raise ValueError("not a binary verifier result")
-    report = analyze_decisions(io.StringIO(source.decode("utf-8"), newline=None))
+    report = adapter.analyze_decisions(
+        io.StringIO(source.decode("utf-8"), newline=None)
+    )
     feedback = {
         "schema": "sievol.feedback",
         "trace_id": report["trace_id"],
@@ -41,7 +43,7 @@ def _load(path, snapshot):
     )
 
 
-def verified_sessions(directory, snapshot):
+def verified_sessions(directory, snapshot, *, adapter=DSH):
     """The caller supplies a trusted pair export. Never pair by task name alone."""
     if not directory.is_dir() or not snapshot.is_dir() or directory.samefile(snapshot):
         raise ValueError("use distinct trace and verification directories")
@@ -51,7 +53,7 @@ def verified_sessions(directory, snapshot):
     seen = set()
     for i, path in enumerate(paths):
         try:
-            report, record = _load(path, snapshot)
+            report, record = _load(path, snapshot, adapter)
         except (OSError, ValueError) as exc:
             raise ValueError(
                 f"invalid or missing trace/verifier pair at index {i}: {exc}"
@@ -62,8 +64,10 @@ def verified_sessions(directory, snapshot):
         yield report, record
 
 
-def benchmark(directory, snapshot):
-    records = [record for _, record in verified_sessions(directory, snapshot)]
+def benchmark(directory, snapshot, *, adapter=DSH):
+    records = [
+        record for _, record in verified_sessions(directory, snapshot, adapter=adapter)
+    ]
     records.sort(key=lambda row: row["trace_id"])
     counts = Counter(positive=0, negative=0, withheld=0, process_scores=0)
     for record in records:

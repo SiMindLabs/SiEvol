@@ -1,8 +1,59 @@
 # 决策轨迹
 
-一份会话对应一条轨迹。每次模型输出形成一个决策，即使它同时请求多个工具。工具启动与返回按轮次、步骤和调用 ID 关联，返回顺序可以不同。
+一份会话对应一条轨迹。能确认模型输出边界时，每次输出形成一个决策，即使它同时请求多个工具。工具启动与返回按轮次、步骤和调用 ID 关联，返回顺序可以不同。
 
-## 输入与回放
+## 运行时适配契约
+
+新运行时通过 [`TraceAdapter(source, decode)`](../sievol/adapter.py) 接入。只需提供来源名和事件解码器即可调用 `analyze_decisions`。可选的 `prepare` 负责格式转换，`replay` 负责还原决策前的可见上下文。[DSH 实现](../sievol/dsh.py)保留 V3 转换和 Node.js 回放。旧的 `sievol.dsh` 和 `sievol.dsh_context` 调用入口继续可用。
+
+适配器调用 [`build_trajectory`](../sievol/decision.py) 构造轨迹。核心按统一换行计算原始会话的 `trace_id`，解码器须读完整份输入，依次交付下列事件。直接复用现有 Python 类型，无需生成中间文件。
+
+| 事件 | 适配器提供的事实 |
+| --- | --- |
+| `Decision` | 一次模型输出及按原顺序排列的 `Request`。保留工具原名，缺少映射时语义为 `unknown` |
+| `ToolAction` | 可独立确认的工具启动记录 |
+| `ToolObservation` | 工具返回与执行状态。只有返回、缺少启动记录时显式使用 `result_only` |
+| `HistoryBoundary` | 日志缺口、历史压缩或其他中断连续性的证据 |
+| `TurnEnd` | 轮次结束及终止原因，不能据此推断任务成功 |
+
+`seq` 是会话内递增的事件坐标。边界可与紧随其后的事件共用坐标。工具执行按 `(turn, step, call_id)` 匹配，允许并行请求逆序返回。一次输出内的 `block` 必须严格递增。无法确认步骤起点时使用 `StateRef(None)`，不得用相邻行猜测连续性。
+
+核心负责构建六元组、关联前后状态和分析决策路径。`result_only` 保留返回坐标，启动坐标为空，执行证据不完整，不能据此连接下一步或通过样本准入。完整上下文回放与独立请求核对另行进行。
+
+### 复用语义分析与回放
+
+- 只有确认工具使用 Bash 语义时，才将命令交给 `bash_intent` 并用 `bash_match(args, command_field="cmd")` 生成比较键。保留完整参数，避免将不同工作目录的命令误判为同一次复测。DSH 继续使用 `command` 字段和原有规则标识。
+- `analyze_context` 只接受与决策逐一对应的回放快照。没有回放能力时可显式设置 `report_unavailable=True` 获取基础报告。回放坐标越界或快照不完整时仍会报错。
+- 单会话报告、批量报告、基准评测与步骤评分核验可通过 `adapter=` 传入适配器。当前插件和 SFT 样本导出仍依赖 DSH 的消息格式与请求证据。
+
+## Codex 离线分析
+
+在仓库根目录运行以下命令。将路径换成已获授权的 Codex rollout 文件。默认运行时仍为 DSH。普通 JSONL 只需 Python 3.10+，直接读取 `.jsonl.zst` 需要带 `compression.zstd` 的 Python 3.14+。
+
+```sh
+python3 -m sievol.report --runtime codex local/rollout.jsonl
+python3 -m sievol --runtime codex local/rollout.jsonl --decisions
+python3 -m sievol --runtime codex local/rollout.jsonl --bad-cases
+python3 -m sievol --runtime codex local/rollout.jsonl --evaluate
+```
+
+- `seq` 为原文件行号减一。按 `response_item` 中的助手消息、函数调用和自定义工具调用逐项计数。独立的 `web_search_call`、`tool_search_call` 目前不计入上述请求。忽略镜像通知和推理正文，不从相邻记录推断单次模型调用的范围。
+- 按轮次、调用类型和 `call_id` 关联请求与返回，允许逆序返回。遇到压缩或回滚时停止跨边界配对。缺少独立启动记录时保留 `result_only`，不补造 `next_state`。
+- `exec_command` 使用受限的命令语义识别。优先采用与请求匹配的 `CommandExecution` 退出码。也可从 `exec_command` 或 `write_stdin` 返回开头的完整运行时标头提取退出码，不扫描正文。两者冲突时弃用该退出码。轮询时观察到的非零退出不代表轮询决策有误。
+- 自定义工具使用自由文本时，`arguments_valid_json` 为 `null`，不触发 JSON 格式扣分。自定义 `exec` 的脚本按未知语义保留，不执行脚本，不把未关联的子命令结果归给外层调用。
+- 该入口支持离线复盘和评估。尚不支持 Codex 上下文完整回放、训练样本导出或插件安装。
+
+### 缺少启动记录时的多步复盘
+
+共享分析层在存在 `result_only` 时输出 `path_analysis.review`，只保存坐标和关系类型。
+
+- **事实**　`observed_order` 记录请求、返回和返回后首个可识别输出的位置。多个并行请求可以指向同一后续输出。按坐标串联可回顾多步顺序。
+- **推断**　`hypotheses` 标记同一段内、先前请求已有返回且工具与完整参数相同的重复候选。当前 Codex 仅比较可识别的 shell 请求。是否出于重试目的仍需核对。
+- **未知**　工具返回是否进入模型上下文、后续动作是否受其影响均保持未知。两类记录都不写入 `next_state`，不参与信用分配、评分或训练准入。
+
+换轮、外部指令、中断、压缩、回滚、未配对返回和未纳入分析的独立工具调用都会截断复盘关联。
+
+## DSH 输入与回放
 
 每行一个 UTF-8 编码的 DSH SessionEvent，事件序号 `seq` 严格递增。基础分析允许序号缺口，完整回放要求从零开始且连续。部分独立 V3 会话可通过 DSH 官方转换库读取，前提是无继承历史，且转换保持事件数量、序号和类型。V3 转换和完整回放需要先运行 `make dsh`。
 

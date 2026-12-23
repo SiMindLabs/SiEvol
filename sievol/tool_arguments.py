@@ -4,8 +4,7 @@ from decimal import Decimal
 import json
 import math
 
-from .dsh import reject_constant
-from .evidence import _unique_fields
+from .evidence import _unique_fields, reject_constant
 
 
 def _finite(text):

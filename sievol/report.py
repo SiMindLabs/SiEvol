@@ -1,4 +1,4 @@
-"""Read-only Markdown decision report from a DSH session or directory."""
+"""Read-only Markdown decision report from an agent session or directory."""
 
 import argparse
 from collections import Counter
@@ -8,10 +8,11 @@ import json
 from pathlib import Path
 import sysconfig
 
+from .adapter import open_trace, runtime_adapter
 from .analysis import delayed_rechecks
 from .benchmark import verified_sessions
 from .credit import assign_credit
-from .dsh import analyze_decisions
+from .dsh import DSH
 from .dsh_context import analyze_context
 from .trajectory import observation_signals, paired_requests
 
@@ -104,6 +105,11 @@ def _evidence(trace):
         for _, obs in pairs:
             if obs["seq"] is not None:
                 locations[obs["seq"]] = seq
+                counts["returned"] += 1
+                if obs.get("shell", {}).get("exit_code") is not None:
+                    counts["exit_codes"] += 1
+                    if obs["shell"]["source"] == "codex_output_header":
+                        counts["header_codes"] += 1
             signals.update(observation_signals(obs))
         if not row["quality"]["execution_complete"]:
             counts["incomplete"] += 1
@@ -148,6 +154,19 @@ def _highlights(trace, locations, anomalies, rows):
         if window.get("test_match") == "display_only":
             note += "，复测命令仅展示形式匹配"
         yield " → ".join(steps) + "。" + note + "。"
+    review = trace["path_analysis"].get("review", {})
+    for item in review.get("hypotheses", []):
+        seq = locations[item["from_result_seq"]]
+        if seq in anomalies and seq not in covered:
+            covered.add(seq)
+            target = item["to_decision_seq"]
+            yield f"{seq} {anomalies[seq]}。{target} 再次请求同一工具和参数，是否为重试待核对。"
+    for item in review.get("observed_order", []):
+        seq = item["request_seq"]
+        if seq in anomalies and seq not in covered:
+            covered.add(seq)
+            target = item["first_later_output_seq"]
+            yield f"{seq} {anomalies[seq]}。返回后首个输出为 {target} {_action(rows[target])}，是否相关未知。"
     for seq, signals in anomalies.items():
         if seq in covered:
             continue
@@ -159,7 +178,16 @@ def _highlights(trace, locations, anomalies, rows):
             yield f"{seq} {signals}。未关联到连续的下一步，检查是否缺少记录或本轮已结束。"
 
 
-def _overview(c):
+def _overview(c, source):
+    if source == "codex":
+        return (
+            f"Codex 共 {c['decisions']:,} 个输出项，其中 {c['tools']:,} 个工具请求。"
+            f"已匹配 {c['returned']:,} 条返回，另有 {c['unmatched']:,} 条返回未配对。"
+            f"可核对 {c['exit_codes']:,} 个命令退出码，其中 {c['exit_codes'] - c['header_codes']:,} 个来自结构化事件，"
+            f"{c['header_codes']:,} 个来自返回头。发现 {c['anomalies']:,} 个异常信号。"
+            "\n\n按助手消息和工具请求逐项计数，不能推算模型调用次数。"
+            "缺少启动记录的返回仅供复核，未观察到异常不能证明成功。"
+        )
     return (
         f"共 {c['decisions']:,} 次决策，其中 {c['tools']:,} 次请求工具。"
         f"{c['anomalies']:,} 次决策出现异常信号，其中 {c['linked']:,} 次可定位连续的下一步。"
@@ -169,7 +197,19 @@ def _overview(c):
 
 def session_report(trace):
     counts, locations, anomalies, rows = _evidence(trace)
-    lines = ["# SiEvol 决策复盘", "", _overview(counts)]
+    lines = ["# SiEvol 决策复盘", "", _overview(counts, trace["source"])]
+    review = trace["path_analysis"].get("review")
+    if review:
+        ordered = len(review["observed_order"])
+        repeats = len(review["hypotheses"])
+        lines.extend(
+            [
+                "",
+                f"复盘中有 {ordered:,} 条返回可定位后续输出，{repeats:,} 个重复请求候选。"
+                "时序和参数相同不能证明因果关系，均不参与评分。",
+            ]
+        )
+    runtime = " --runtime codex" if trace["source"] == "codex" else ""
     if rows:
         preview = []
         prior = None
@@ -197,47 +237,52 @@ def session_report(trace):
         lines.extend("- " + text for text in examples[:5])
         if len(examples) > 5:
             lines.append(
-                f"\n还有 {len(examples) - 5} 个片段。用 `python3 -m sievol 文件路径 --decisions` 查看完整轨迹。"
+                f"\n还有 {len(examples) - 5} 个片段。用 `python3 -m sievol 文件路径{runtime} --decisions` 查看完整轨迹。"
             )
     else:
         lines.append("未发现可定位的异常或回读核对片段。")
     lines.extend(
         [
             "",
-            "序号对应模型输出事件。动作描述来自请求，后续结果仅供复核。任务结局与单步正确性均需独立确认。",
+            ("序号为原文件行号减一。" if runtime else "序号对应模型输出事件。")
+            + "动作描述来自请求，后续结果仅供复核。任务结局与单步正确性均需独立确认。",
         ]
     )
     return "\n".join(lines)
 
 
-def _sessions(directory, snapshot):
+def _sessions(directory, snapshot, adapter):
     if snapshot is not None:
-        for trace, record in verified_sessions(directory, snapshot):
+        for trace, record in verified_sessions(directory, snapshot, adapter=adapter):
             yield trace, record["outcome"]["value"], record["credit"]
         return
-    paths = sorted(directory.glob("*.jsonl"))
+    paths = sorted([*directory.glob("*.jsonl"), *directory.glob("*.jsonl.zst")])
     if not paths:
         raise ValueError("no JSONL files to report")
     seen = set()
     for path in paths:
-        with path.open(encoding="utf-8") as stream:
-            trace = analyze_decisions(stream)
+        with open_trace(path) as stream:
+            trace = adapter.analyze_decisions(stream)
         if trace["trace_id"] in seen:
             raise ValueError("duplicate trace in report")
         seen.add(trace["trace_id"])
         yield trace, None, assign_credit(trace, [])
 
 
-def batch_report(directory, snapshot=None):
+def batch_report(directory, snapshot=None, *, adapter=DSH):
     totals, groups = Counter(), Counter()
     patterns = Counter()
-    for trace, outcome, credit in _sessions(directory, snapshot):
+    for trace, outcome, credit in _sessions(directory, snapshot, adapter):
         totals["linked_sessions"] += bool(credit["windows"])
         patterns.update(credit["patterns"])
         counts, _, _, _ = _evidence(trace)
         totals.update(counts)
         groups[bool(counts["anomalies"]), outcome] += 1
-    lines = [f"# SiEvol 多会话复盘 · {groups.total()} 份会话", "", _overview(totals)]
+    lines = [
+        f"# SiEvol 多会话复盘 · {groups.total()} 份会话",
+        "",
+        _overview(totals, adapter.source),
+    ]
     if totals["one_bash"]:
         lines.extend(
             [
@@ -317,15 +362,18 @@ def _load_engine():
     return module
 
 
-def single_report(stream):
+def single_report(stream, *, adapter=DSH):
     """Use the same input snapshot for replay and fallback, including non-seekable input."""
+    # The native extension currently consumes DSH event payloads only.
+    if adapter is not DSH:
+        return session_report(adapter.analyze_decisions(stream))
     unavailable = "\n\n增强分析不可用，已显示基础报告。"
     try:
         engine = _load_engine()
     except Exception:
-        return session_report(analyze_decisions(stream)) + unavailable
+        return session_report(adapter.analyze_decisions(stream)) + unavailable
     if engine is None:
-        return session_report(analyze_decisions(stream))
+        return session_report(adapter.analyze_decisions(stream))
     source = list(stream)
     try:
         with StringIO() as replay:
@@ -340,7 +388,7 @@ def single_report(stream):
         findings = delayed_rechecks(trace, engine.analyze(trace, events))["findings"]
     except Exception:
         # Adapter/engine errors can contain raw user data. Keep the basic parser strict.
-        return session_report(analyze_decisions(source)) + unavailable
+        return session_report(adapter.analyze_decisions(source)) + unavailable
     if not findings:
         return basic
     lines = [basic, "", "## 延迟复查", ""]
@@ -359,15 +407,17 @@ def main():
     parser.add_argument(
         "--snapshot", type=Path, help="paired Terminal-Bench verifier directory"
     )
+    parser.add_argument("--runtime", choices=("dsh", "codex"), default="dsh")
     args = parser.parse_args()
+    adapter = runtime_adapter(args.runtime)
     try:
         if args.source.is_dir():
-            print(batch_report(args.source, args.snapshot))
+            print(batch_report(args.source, args.snapshot, adapter=adapter))
         elif args.snapshot:
             parser.error("--snapshot requires a session directory")
         else:
-            with args.source.open(encoding="utf-8") as stream:
-                print(single_report(stream))
+            with open_trace(args.source) as stream:
+                print(single_report(stream, adapter=adapter))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
 

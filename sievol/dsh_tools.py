@@ -1,12 +1,12 @@
 """DSH-specific tool vocabulary. Inspect argument structure without running tools."""
 
-import hashlib
 import json
 import re
 
+from .evidence import digest as _digest
 from .resources import Resource
-from .semantics import Intent, MatchKey
-from .shell import bash_intent, comparable_test
+from .semantics import UNMAPPED_TOOL, Intent, MatchKey
+from .shell import bash_intent, bash_match
 from .trace import Readback
 
 
@@ -16,7 +16,6 @@ def _unknown(rule: str) -> Intent:
 
 # Exact model-facing names. Private plugins and namespaced MCP tools require
 # their own mappings; matching a suffix such as "_read" would be misleading.
-_UNMAPPED = _unknown("unmapped_tool")
 _READ = Intent("read", "explore", "read_only", "dsh.file_read")
 _WRITE = Intent("write", "execute", "state_change", "dsh.file_write")
 _SEARCH = Intent("search", "explore", "read_only", "dsh.workspace_search")
@@ -70,12 +69,12 @@ def classify(name: str, args: dict | None) -> Intent:
             return Intent("update_goal", "plan", "state_change", "dsh.goal_update")
         return _unknown("unknown_goal_action")
     if name == "bash":
-        return bash_intent(args.get("command"))
+        return bash_intent(args.get("command"), rule_prefix="dsh")
     if name == "pwsh":
         command = args.get("command")
         if isinstance(command, str) and _TEST_COMMAND.fullmatch(command.strip()):
             return Intent("execute", "verify", "unknown", "dsh.test_command")
-    return _TOOLS.get(name, _UNMAPPED)
+    return _TOOLS.get(name, UNMAPPED_TOOL)
 
 
 def _identifier(value):
@@ -100,17 +99,8 @@ def match_key(name: str, args: dict | None) -> MatchKey | None:
     """Map trusted tool shapes to typed resources. No path or URL resolution."""
     if args is None:
         return None
-    if name == "bash" and isinstance(args.get("command"), str):
-        key = None
-        if comparable_test(args["command"]):
-            # Only the trailing display count can differ, never the test selectors.
-            command = re.sub(
-                r"\|[ \t]*tail[ \t]+-(?:n[ \t]+)?[0-9]+[ \t]*\Z",
-                "|tail",
-                args["command"],
-            )
-            key = _digest({**args, "command": command})
-        return MatchKey(None, _digest(args), opaque=True, test_key=key)
+    if name == "bash":
+        return bash_match(args)
     if name == "str_replace_editor" and classify(name, args).operation == "write":
         return MatchKey(None, _digest(args), opaque=True)
     if name in ("glob", "grep") and _identifier(args.get("pattern")):
@@ -187,12 +177,6 @@ def match_key(name: str, args: dict | None) -> MatchKey | None:
     return MatchKey(
         target, _digest(args), expected, partial, inputs=(file,), mutates=name != "read"
     )
-
-
-def _digest(value) -> bytes:
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
-    ).digest()
 
 
 def readback(meta) -> Readback | None:
