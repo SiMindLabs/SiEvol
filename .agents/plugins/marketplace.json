@@ -1,0 +1,12 @@
+{
+  "name": "simindlabs",
+  "interface": { "displayName": "SiMindLabs" },
+  "plugins": [
+    {
+      "name": "sievol",
+      "source": { "source": "local", "path": "./plugins/codex/bundle" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

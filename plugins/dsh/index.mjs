@@ -9,7 +9,7 @@ export const inject = ['commands']
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const limit = 64 * 1024 * 1024
-const usage = '/sievol  当前会话复盘\n/sievol check  预览工具调用候选并检查准入条件\n/sievol review <决策序号>  查看并复核单条候选\n/sievol policy allow <工具名...>  设置本会话的训练工具范围\n/sievol policy  查看范围，policy clear 清除\n/sievol export <决策序号>  导出一条已授权的本地 SFT 样本'
+const usage = '/sievol 或 /sievol report  只读复盘当前会话\n/sievol check  预览工具调用候选并检查准入条件\n/sievol review <决策序号>  查看并复核单条候选\n/sievol policy allow <工具名...>  设置本会话的训练工具范围\n/sievol policy  查看范围，policy clear 清除\n/sievol export <决策序号>  导出一条已授权的本地 SFT 样本'
 const failure = (text) => ({ kind: 'error', text })
 
 function analyze(mode, lines, signal, sessionId) {
@@ -36,7 +36,8 @@ function analyze(mode, lines, signal, sessionId) {
 }
 
 async function run({ agent, rawInput, commandId, signal }, lookup) {
-  const input = rawInput.trim()
+  const command = rawInput.trim()
+  const input = command === 'report' ? '' : command
   if (input === 'help') return { kind: 'success', text: usage }
   const review = /^review\s+(?:0|[1-9]\d{0,9})(?:\s+(?:approve|deny|revoke)\s+[0-9a-f]{12})?$/.test(input)
   const exporting = /^export (?:0|[1-9]\d{0,9})$/.test(input)

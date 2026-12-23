@@ -99,6 +99,7 @@ def _evidence(trace):
         if not pairs:
             continue
         counts["tools"] += 1
+        counts["requests"] += len(pairs)
         if len(pairs) == 1 and pairs[0][0]["name"] == "bash":
             counts["one_bash"] += 1
         signals = set()
@@ -179,24 +180,33 @@ def _highlights(trace, locations, anomalies, rows):
 
 
 def _overview(c, source):
+    coverage = (
+        f"{c['requests']:,} 个工具请求，已匹配 {c['returned']:,} 条返回，"
+        f"{c['requests'] - c['returned']:,} 个请求未见返回。"
+    )
     if source == "codex":
-        return (
-            f"Codex 共 {c['decisions']:,} 个输出项，其中 {c['tools']:,} 个工具请求。"
-            f"已匹配 {c['returned']:,} 条返回，另有 {c['unmatched']:,} 条返回未配对。"
+        exits = (
             f"可核对 {c['exit_codes']:,} 个命令退出码，其中 {c['exit_codes'] - c['header_codes']:,} 个来自结构化事件，"
             f"{c['header_codes']:,} 个来自返回头。发现 {c['anomalies']:,} 个异常信号。"
-            "\n\n按助手消息和工具请求逐项计数，不能推算模型调用次数。"
+            if c["exit_codes"]
+            else "没有可核对的命令退出码，无法据此判断执行是否成功。"
+        )
+        return (
+            f"Codex 共 {c['decisions']:,} 个输出项。{coverage}另有 {c['unmatched']:,} 条返回未配对。"
+            f"\n\n{exits}按助手消息和工具请求逐项计数，不能推算模型调用次数。"
             "缺少启动记录的返回仅供复核，未观察到异常不能证明成功。"
         )
     return (
-        f"共 {c['decisions']:,} 次决策，其中 {c['tools']:,} 次请求工具。"
+        f"DSH 共 {c['decisions']:,} 次决策，其中 {c['tools']:,} 次请求工具。{coverage}"
         f"{c['anomalies']:,} 次决策出现异常信号，其中 {c['linked']:,} 次可定位连续的下一步。"
         f"\n\n执行记录不完整的工具决策有 {c['incomplete']:,} 次，另有 {c['unmatched']:,} 次执行未配对。"
     )
 
 
-def session_report(trace):
+def session_report(trace, *, plugin=False):
     counts, locations, anomalies, rows = _evidence(trace)
+    if plugin and not rows and not counts["unmatched"]:
+        return "当前会话还没有可复盘的模型决策。"
     lines = ["# SiEvol 决策复盘", "", _overview(counts, trace["source"])]
     review = trace["path_analysis"].get("review")
     if review:
@@ -236,9 +246,10 @@ def session_report(trace):
     if examples:
         lines.extend("- " + text for text in examples[:5])
         if len(examples) > 5:
-            lines.append(
-                f"\n还有 {len(examples) - 5} 个片段。用 `python3 -m sievol 文件路径{runtime} --decisions` 查看完整轨迹。"
-            )
+            more = f"\n还有 {len(examples) - 5} 个片段。"
+            if not plugin:
+                more += f"用 `python3 -m sievol 文件路径{runtime} --decisions` 查看完整轨迹。"
+            lines.append(more)
     else:
         lines.append("未发现可定位的异常或回读核对片段。")
     lines.extend(
@@ -362,18 +373,21 @@ def _load_engine():
     return module
 
 
-def single_report(stream, *, adapter=DSH):
+def _single_report(stream, adapter, plugin):
     """Use the same input snapshot for replay and fallback, including non-seekable input."""
     # The native extension currently consumes DSH event payloads only.
     if adapter is not DSH:
-        return session_report(adapter.analyze_decisions(stream))
+        return session_report(adapter.analyze_decisions(stream), plugin=plugin)
     unavailable = "\n\n增强分析不可用，已显示基础报告。"
     try:
         engine = _load_engine()
     except Exception:
-        return session_report(adapter.analyze_decisions(stream)) + unavailable
+        return (
+            session_report(adapter.analyze_decisions(stream), plugin=plugin)
+            + unavailable
+        )
     if engine is None:
-        return session_report(adapter.analyze_decisions(stream))
+        return session_report(adapter.analyze_decisions(stream), plugin=plugin)
     source = list(stream)
     try:
         with StringIO() as replay:
@@ -384,11 +398,14 @@ def single_report(stream, *, adapter=DSH):
                 for e in (json.loads(line) for line in replay if line.strip())
                 if "data" in e
             }
-        basic = session_report(trace)
+        basic = session_report(trace, plugin=plugin)
         findings = delayed_rechecks(trace, engine.analyze(trace, events))["findings"]
     except Exception:
         # Adapter/engine errors can contain raw user data. Keep the basic parser strict.
-        return session_report(adapter.analyze_decisions(source)) + unavailable
+        return (
+            session_report(adapter.analyze_decisions(source), plugin=plugin)
+            + unavailable
+        )
     if not findings:
         return basic
     lines = [basic, "", "## 延迟复查", ""]
@@ -399,6 +416,18 @@ def single_report(stream, *, adapter=DSH):
         )
     lines.extend(["", "复查只反映局部观测变化，无法据此确定中间哪一步起了作用。"])
     return "\n".join(lines)
+
+
+def single_report(stream, *, adapter=DSH, plugin=False):
+    report = _single_report(stream, adapter, plugin)
+    if not plugin:
+        return report
+    guidance = (
+        "用 `/sievol check` 检查工具调用样本，或用 `/sievol help` 查看帮助。复盘不会授权或导出样本。"
+        if adapter is DSH
+        else "当前仅支持只读复盘。无法确认模型看到了哪些返回，不支持样本准入、授权或导出。"
+    )
+    return report + "\n\n## 使用范围\n\n" + guidance
 
 
 def main():

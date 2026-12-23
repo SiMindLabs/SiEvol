@@ -1,0 +1,6 @@
+{
+  "name": "sievol",
+  "version": "0.2.0",
+  "description": "Review Codex tool decisions and observable outcomes locally.",
+  "skills": "./skills/"
+}

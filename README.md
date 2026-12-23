@@ -2,16 +2,16 @@
 <h1 align="center">SiEvol</h1>
 <p align="center"><strong>Learning from experience. Evolving through feedback.</strong></p>
 <p align="center">
-  <a href="#quick-start">Quick start</a> · <a href="plugins/dsh/README.md">DSH plugin</a> · <a href="#documentation">Documentation</a> · <a href="https://github.com/SiMindLabs/SiEvol/releases">Releases</a> · <a href="README.zh-CN.md">简体中文</a>
+  <a href="#quick-start">Quick start</a> · <a href="#integrations">DSH &amp; Codex</a> · <a href="#documentation">Documentation</a> · <a href="https://github.com/SiMindLabs/SiEvol/releases">Releases</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 **SiEvol helps you identify which agent decisions are worth learning from and turn reviewed tool calls into post-training data.**
 
-An agent can finish a task after several failed attempts. SiEvol reconstructs what the agent knew at each step, shows how it responded to failures, and keeps later outcomes out of training inputs.
+An agent may need several attempts to complete a task. SiEvol turns DeepSeek Harness (DSH) and Codex logs into a common decision trajectory so you can trace what happened after a failure. Training inputs include only context available before the decision.
 
 ## Core features
 
-- **[Trajectory Reconstruction](docs/trajectory.md)** — Locate decisions in multi-step traces, identify what each action does, match tool requests to results, and reconstruct the context before and after each decision.
+- **[Trajectory Reconstruction](docs/trajectory.md)** — Locate decisions in multi-step traces, identify what each action does, match tool requests to results, and reconstruct context where replay evidence is available.
 - **[Decision Value Assessment](docs/evaluation.md)** — Use task constraints, execution feedback, and later observations to assess decisions, examine failures and recovery attempts, and identify actions worth learning from.
 - **[Credit Assignment](docs/evaluation.md#提供判断依据)** — Trace recovery across multiple steps using known action dependencies. Link feedback to individual decisions and tool requests so reviewers can assess each action’s contribution.
 - **[Reward Signal Construction](sievol/evaluation.py)** — Combine rules, model judgments, and human feedback to propose process and outcome rewards. SiEvol withholds scores when evidence conflicts and can [check step scores against independent annotations](sievol/reliability.py).
@@ -21,17 +21,22 @@ An agent can finish a task after several failed attempts. SiEvol reconstructs wh
 
 ```mermaid
 flowchart LR
-    A["Live session"] --> C["Decision trajectory"]
-    B["Session export"] --> C
+    A["DSH session"] --> C["Shared decision trajectory"]
+    B["Codex rollout"] --> C
     C --> D["Decision report"]
-    C --> E["Sample review"]
+    C -->|DSH| E["Sample review"]
     F["Request evidence, policy and consent"] --> E
     E --> G["SFT examples"]
 ```
 
 ## Integrations
 
-[DeepSeek Harness (DSH)](plugins/dsh/README.md) is the first agent runtime SiEvol supports. Review a live session through the plugin or analyze an exported trace locally.
+| Runtime | Review entry point | Supported workflow |
+| --- | --- | --- |
+| [DeepSeek Harness](#install-the-dsh-plugin) | `/sievol` | Review a session, check tool-call samples, and approve individual examples for export. |
+| [Codex](#install-the-codex-plugin) | `sievol:review` skill | Review the current thread or a selected local rollout. Inspect tool results, anomalies and subsequent actions in read-only mode. |
+
+One DSH decision can include multiple tool requests. Codex counts assistant messages and tool requests separately. Event order alone cannot establish whether the model saw a tool result or how it influenced a later decision.
 
 ## Quick start
 
@@ -51,13 +56,30 @@ The report is in Chinese. For structured JSON, run `python3 -m sievol examples/r
 
 ### Install the DSH plugin
 
-Tested with DSH 0.3.0-rc.4, Node.js 24.22.3, pnpm 10.27.0 and Python 3.10+ with SQLite. Download the archive and `SHA256SUMS` from [v0.1.0 Preview](https://github.com/SiMindLabs/SiEvol/releases/tag/v0.1.0), verify the checksum, then run this in the download directory.
+Install from [npm](https://www.npmjs.com/package/@simindlabs/sievol) into DSH Web. For the terminal profile, replace `web` with `tui`.
 
 ```sh
-dsh plugin --profile web add ./simindlabs-sievol-0.1.0.tgz
+dsh plugin --profile web add @simindlabs/sievol
 ```
 
-Restart DSH Web and run a task that uses a tool. Enter `/sievol` to review the session or `/sievol check` to inspect sample eligibility. Export requires explicit approval and may include sensitive conversation content.
+Restart DSH and run a task that uses a tool. Enter `/sievol` to review the session or `/sievol check` to check sample eligibility. Export requires individual approval and may include sensitive conversation content.
+
+Tested with DSH 0.3.0-rc.4, Node.js 24.22.3, pnpm 10.27.0 and Python 3.10+ with SQLite. See the [DSH plugin guide](plugins/dsh/README.md) for the GitHub Releases archive, review steps and export controls.
+
+### Install the Codex plugin
+
+Add the SiMindLabs marketplace from GitHub and install SiEvol in your terminal. No build or DSH npm package is required.
+
+```sh
+codex plugin marketplace add SiMindLabs/SiEvol
+codex plugin add sievol@simindlabs
+```
+
+Open a new Codex session, select the `sievol:review` skill and ask it to review the current thread. If the plugin cannot identify a unique thread, or you want to review an earlier session, provide the full path to the local rollout.
+
+Local installation was tested with Codex CLI 0.174.0. Use Python 3.10+ for JSONL or Python 3.14+ with zstd support for `.jsonl.zst`. The commands require the [marketplace index](.agents/plugins/marketplace.json) and [plugin bundle](plugins/codex/bundle) on the default GitHub branch. For local testing before publication, see [Contributing](CONTRIBUTING.md#codex-marketplace).
+
+You can also [analyze a Codex rollout offline](docs/trajectory.md#codex-离线分析). Sample checks, authorization and export are unavailable in Codex.
 
 ## Validation
 

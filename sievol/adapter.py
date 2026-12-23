@@ -1,6 +1,7 @@
 """Bind a runtime decoder and optional context replay to the shared trajectory."""
 
 from collections.abc import Callable, Iterable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from io import StringIO
 
@@ -144,6 +145,7 @@ def runtime_adapter(name):
     raise ValueError("unknown runtime")
 
 
+@contextmanager
 def open_trace(path):
     if path.suffix == ".zst":
         try:
@@ -152,5 +154,11 @@ def open_trace(path):
             raise ValueError(
                 "decompress .zst first or use Python 3.14+ with zstd"
             ) from None
-        return zstd.open(path, "rt", encoding="utf-8")
-    return path.open(encoding="utf-8")
+        try:
+            with zstd.open(path, "rt", encoding="utf-8") as stream:
+                yield stream
+        except (zstd.ZstdError, EOFError):
+            raise ValueError("Invalid or incomplete Zstandard trace.") from None
+    else:
+        with path.open(encoding="utf-8") as stream:
+            yield stream

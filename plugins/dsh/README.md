@@ -2,7 +2,7 @@
 
 复盘 Agent 在哪里遇到问题、随后做了什么，再选出值得学习的工具调用。SiEvol 在 DSH 主机上运行，不会自动上传会话或启动训练。
 
-**English quick start.** Install the package in the DSH profile you use, restart DSH and run a task. Enter `/sievol` for a decision report or `/sievol check` for candidate tool calls. Command responses are in Chinese. Requires DSH 0.3.0-rc.4, a compatible Node.js runtime, pnpm and Python 3.10+ with SQLite.
+**English quick start.** Run `dsh plugin --profile web add @simindlabs/sievol` for DSH Web (use `tui` for the terminal), restart DSH and run a task. Enter `/sievol` for a decision report or `/sievol check` for candidate tool calls. Command responses are in Chinese. Requires DSH 0.3.0-rc.4, a compatible Node.js runtime, pnpm and Python 3.10+ with SQLite.
 
 Use `/sievol review 19` with your own decision number. Verify the original input, tools and arguments before granting local use. Set an explicit training scope, for example `/sievol policy allow read`. Only `/sievol export 19` writes a training example. The JSONL file contains the original context, tool definitions and target call. Revoking consent does not delete earlier exports. Use in a trusted personal session.
 
@@ -12,13 +12,19 @@ Use `/sievol review 19` with your own decision number. Verify the original input
 
 基础包不包含原生扩展。增强包需与操作系统、CPU 架构及 CPython 版本匹配。当前增强包已在 macOS arm64、CPython 3.12 实测。基础版已通过 Linux、Windows 和 macOS 的脚本化安装与导出验证。若 Python 版本不匹配，复盘命令会提示并返回基础报告。
 
-从 [GitHub Releases](https://github.com/SiMindLabs/SiEvol/releases/tag/v0.1.0) 下载基础版安装包和 `SHA256SUMS`。核对 SHA-256 后，在下载目录执行以下命令。
+从 [npm](https://www.npmjs.com/package/@simindlabs/sievol) 安装到 DSH Web。
 
 ```sh
-dsh plugin --profile web add ./simindlabs-sievol-0.1.0.tgz
+dsh plugin --profile web add @simindlabs/sievol
 ```
 
-也可在源码仓库根目录运行 `python3 plugins/dsh/pack.py`，然后进入 `local/plugins/` 执行上面的安装命令。
+也可以从 [GitHub Releases](https://github.com/SiMindLabs/SiEvol/releases) 下载基础版安装包和 `SHA256SUMS`。核对 SHA-256 后，在下载目录执行以下命令。以 0.2.0 为例，文件名应与下载版本一致。
+
+```sh
+dsh plugin --profile web add ./simindlabs-sievol-0.2.0.tgz
+```
+
+如需自行构建，可在源码仓库根目录运行 `python3 plugins/dsh/pack.py`，然后进入 `local/plugins/` 执行上面的安装命令。
 
 安装后重启 DSH Web，在会话输入框中输入 `/sievol help`。终端版请将 profile 改为 `tui`。
 
@@ -26,7 +32,7 @@ dsh plugin --profile web add ./simindlabs-sievol-0.1.0.tgz
 
 ## 会话命令
 
-- `/sievol` 复盘当前会话的决策和异常。包含兼容的本地增强扩展时还会检查延迟复查。
+- `/sievol` 只读复盘当前会话。从 0.2.0 起也支持 `/sievol report`。报告分别统计决策、工具请求与返回，一次决策可以包含多个请求。包含兼容的本地增强扩展时还会检查延迟复查。
 - `/sievol check` 检查下一次工具调用的 SFT 样本准入条件，最多预览 5 条暂缓的决策。优先展示有明确测试通过信号且结构完整的决策，再展示其他完整调用、异常和证据缺失项。同一次决策的多个请求合并展示。输入仅统计决策前的消息，目标仅显示动作类型和请求数。执行结果只供复核，不作为训练输入或正确性判定。仅凭会话无法替代独立请求记录、任务策略、人工复核及数据许可。
 - `/sievol policy allow read search` 将本会话允许的训练目标设为这两个工具。每次设置替换此前的列表。`/sievol policy` 查看列表，`/sievol policy clear` 清除列表。它不改变 Agent 执行工具的权限。
 - `/sievol review 19` 核对单条候选，管理本地 SFT 使用许可。

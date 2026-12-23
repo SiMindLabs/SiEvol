@@ -112,6 +112,13 @@ class ReportTests(unittest.TestCase):
         self.assertIn("8 工具报错 → 13 尝试恢复 → 18 回读", text)
         self.assertEqual(text.count("回读文本一致"), 1)
 
+    def test_plugin_distinguishes_parallel_requests_from_decisions(self):
+        report = single_report(events("decisions"), plugin=True)
+        self.assertIn("共 2 次决策，其中 1 次请求工具", report)
+        self.assertIn("2 个工具请求，已匹配 2 条返回", report)
+        self.assertIn("/sievol check", report)
+        self.assertNotIn("/sievol check", single_report(events("decisions")))
+
     def test_parallel_failures_count_once_and_no_link_over_gap(self):
         rows = [json.loads(line) for line in events("decisions")]
         rows[4]["data"]["message"]["isError"] = True

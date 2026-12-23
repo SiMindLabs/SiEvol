@@ -141,7 +141,7 @@ if __name__ == "__main__":
 
         manifest = Path(__file__).with_name("package.json")
         engine = json.loads(manifest.read_text(encoding="utf-8")).get("sievolEngine")
-        print(single_report(sys.stdin))
+        print(single_report(sys.stdin, plugin=True))
         if engine and engine != "_engine" + sysconfig.get_config_var("EXT_SUFFIX"):
             print(
                 "\n增强扩展与当前 Python 不匹配，已显示基础报告。可用 SIEVOL_PYTHON 指定匹配版本。"

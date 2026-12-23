@@ -41,7 +41,7 @@ python3 -m sievol --runtime codex local/rollout.jsonl --evaluate
 - 按轮次、调用类型和 `call_id` 关联请求与返回，允许逆序返回。遇到压缩或回滚时停止跨边界配对。缺少独立启动记录时保留 `result_only`，不补造 `next_state`。
 - `exec_command` 使用受限的命令语义识别。优先采用与请求匹配的 `CommandExecution` 退出码。也可从 `exec_command` 或 `write_stdin` 返回开头的完整运行时标头提取退出码，不扫描正文。两者冲突时弃用该退出码。轮询时观察到的非零退出不代表轮询决策有误。
 - 自定义工具使用自由文本时，`arguments_valid_json` 为 `null`，不触发 JSON 格式扣分。自定义 `exec` 的脚本按未知语义保留，不执行脚本，不把未关联的子命令结果归给外层调用。
-- 该入口支持离线复盘和评估。尚不支持 Codex 上下文完整回放、训练样本导出或插件安装。
+- 该入口支持离线复盘和评估。也可[安装 Codex 插件](../README.zh-CN.md#安装-codex-插件)进行只读复盘。尚不支持 Codex 上下文完整回放、训练样本准入、授权或导出。
 
 ### 缺少启动记录时的多步复盘
 
@@ -132,7 +132,7 @@ python3 tools/check_dsh_plugin.py
 在完成上面的依赖安装后运行以下命令。生成器只处理基础版，默认本地包、源码目录和带原生扩展的增强包均标记为私有。
 
 ```sh
-python3 tools/check_dsh_plugin.py --candidate local/release/0.1.0
+python3 tools/check_dsh_plugin.py --candidate local/release/0.2.0
 ```
 
 验证程序对同一个归档执行隔离安装、命令测试和 npm 离线模拟发布，再用 DSH 解析器核对插件索引与安装目标。输出包括安装包、`SHA256SUMS` 和 `index.template.json`。模板的发布时间留空，不能作为正式索引分发。命令不会上传任何文件。

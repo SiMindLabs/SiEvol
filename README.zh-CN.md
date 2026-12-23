@@ -2,16 +2,16 @@
 <h1 align="center">SiEvol</h1>
 <p align="center"><strong>从经验中学习，在反馈中进化。</strong></p>
 <p align="center">
-  <a href="#快速开始">快速开始</a> · <a href="plugins/dsh/README.md">DSH 插件</a> · <a href="#文档">文档</a> · <a href="https://github.com/SiMindLabs/SiEvol/releases">版本发布</a> · <a href="README.md">English</a>
+  <a href="#快速开始">快速开始</a> · <a href="#生态集成">DSH 与 Codex</a> · <a href="#文档">文档</a> · <a href="https://github.com/SiMindLabs/SiEvol/releases">版本发布</a> · <a href="README.md">English</a>
 </p>
 
 **SiEvol 帮助你从 Agent 的执行经历中找出值得学习的决策，将复核通过的工具调用转化为后训练数据。**
 
-一次成功的任务可能经历多次失败。SiEvol 还原 Agent 在每一步掌握的信息，展示它如何应对失败，并在构造训练样本时排除当时尚不可见的结果。
+一次任务可能先失败，经过排查和修改才通过。SiEvol 将 DeepSeek Harness（DSH）与 Codex 的执行记录整理成统一的决策轨迹，帮助你追踪异常后的动作。构造训练样本时，只使用决策前可见的上下文。
 
 ## 核心能力
 
-- **[决策轨迹重建](docs/trajectory.md)（Trajectory Reconstruction）** — 解析多步执行轨迹，定位决策并识别动作语义，关联工具请求与执行结果，重建决策前后的状态与上下文。
+- **[决策轨迹重建](docs/trajectory.md)（Trajectory Reconstruction）** — 解析多步执行轨迹，定位决策并识别动作语义，关联工具请求与执行结果，在有回放证据时重建决策前后的状态与上下文。
 - **[决策价值评估](docs/evaluation.md)（Decision Value Assessment）** — 结合任务约束、执行反馈与后续观测，评估决策合理性，分析异常与恢复过程，识别具有潜在学习价值的决策。
 - **[信用归因](docs/evaluation.md#提供判断依据)（Credit Assignment）** — 结合已知的动作依赖关系追踪多步恢复过程，将反馈关联到具体决策和工具请求，支持逐步复核各动作的贡献。
 - **[奖励信号构建](sievol/evaluation.py)（Reward Signal Construction）** — 结合规则、模型评估与人工反馈，构建过程奖励和结果奖励候选。证据冲突时暂缓评分，支持用独立标注[检验步骤评分的可靠性](sievol/reliability.py)。
@@ -21,17 +21,22 @@
 
 ```mermaid
 flowchart LR
-    A["当前会话"] --> C["决策轨迹"]
-    B["导出记录"] --> C
+    A["DSH 会话"] --> C["统一决策轨迹"]
+    B["Codex 会话记录"] --> C
     C --> D["决策复盘报告"]
-    C --> E["样本复核"]
+    C -->|DSH| E["样本复核"]
     F["请求证据、任务策略与授权"] --> E
     E --> G["SFT 样本"]
 ```
 
 ## 生态集成
 
-[DeepSeek Harness（DSH）](plugins/dsh/README.md) 是 SiEvol 首个支持的 Agent 运行时。你可以通过插件复盘当前会话，也可以在本地分析导出的轨迹。
+| 运行时 | 复盘入口 | 当前支持范围 |
+| --- | --- | --- |
+| [DeepSeek Harness](#安装-dsh-插件) | `/sievol` | 会话复盘、工具调用样本检查、人工复核和授权导出 |
+| [Codex](#安装-codex-插件) | `sievol:review` 技能 | 只读复盘当前会话或指定的本地记录，核对工具返回、异常和后续动作 |
+
+DSH 的一次决策可包含多个工具请求。Codex 按助手消息和工具请求逐项计数。返回后出现的动作可以帮助复盘，但仅凭先后顺序无法确认模型看到了该返回，也无法判断它对后续决策的贡献。
 
 ## 快速开始
 
@@ -51,13 +56,30 @@ python3 -m sievol.report examples/recovery.jsonl
 
 ### 安装 DSH 插件
 
-已验证环境为 DSH 0.3.0-rc.4、Node.js 24.22.3、pnpm 10.27.0 和带 SQLite 的 Python 3.10+。从 [v0.1.0 预览版](https://github.com/SiMindLabs/SiEvol/releases/tag/v0.1.0) 下载安装包和 `SHA256SUMS`，核对校验值后在下载目录运行以下命令。
+从 [npm](https://www.npmjs.com/package/@simindlabs/sievol) 安装到 DSH Web。终端版将 `web` 换为 `tui`。
 
 ```sh
-dsh plugin --profile web add ./simindlabs-sievol-0.1.0.tgz
+dsh plugin --profile web add @simindlabs/sievol
 ```
 
-重启 DSH Web，执行一次包含工具调用的任务。输入 `/sievol` 复盘会话，输入 `/sievol check` 检查样本准入条件。导出需要逐条授权，样本可能包含敏感对话内容。
+重启 DSH，执行一次包含工具调用的任务。输入 `/sievol` 复盘会话，输入 `/sievol check` 检查样本准入条件。导出需要逐条授权，样本可能包含敏感对话内容。
+
+已验证环境为 DSH 0.3.0-rc.4、Node.js 24.22.3、pnpm 10.27.0 和带 SQLite 的 Python 3.10+。使用 GitHub Releases 安装包或了解复核与导出步骤，请参阅 [DSH 插件指南](plugins/dsh/README.md)。
+
+### 安装 Codex 插件
+
+在终端添加 SiMindLabs 的 GitHub 插件市场并安装 SiEvol。无需自行构建或安装 DSH 的 npm 包。
+
+```sh
+codex plugin marketplace add SiMindLabs/SiEvol
+codex plugin add sievol@simindlabs
+```
+
+打开新的 Codex 会话，选择 `sievol:review` 技能，输入“复盘当前会话”。如果插件无法唯一定位当前会话，或你想复盘历史会话，请指定本地记录的完整路径。
+
+已在 Codex CLI 0.174.0 验证本地安装。读取 JSONL 需要 Python 3.10+，读取 `.jsonl.zst` 需要带 zstd 支持的 Python 3.14+。上述命令要求 GitHub 默认分支包含[市场索引](.agents/plugins/marketplace.json)和[插件包](plugins/codex/bundle)。在发布前测试本地版本，请参阅[贡献指南](CONTRIBUTING.md#codex-marketplace)。
+
+也可以直接[离线分析 Codex 记录](docs/trajectory.md#codex-离线分析)。Codex 暂不支持样本准入、授权或导出。
 
 ## 回放验证
 

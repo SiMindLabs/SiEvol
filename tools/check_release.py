@@ -111,8 +111,9 @@ def check(dest):
         ):
             raise SystemExit("Unexpected DSH session or replay mismatch")
     print("DSH replay matches both scripted sessions", flush=True)
-    run("ruff", "check", "sievol", "tests", "tools", "plugins/dsh")
-    run("ruff", "format", "--check", "sievol", "tests", "tools", "plugins/dsh")
+    targets = ("sievol", "tests", "tools", "plugins/dsh", "plugins/codex")
+    run("ruff", "check", *targets)
+    run("ruff", "format", "--check", *targets)
     run(
         sys.executable,
         "-c",
