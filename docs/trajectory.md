@@ -43,6 +43,20 @@ python3 -m sievol --runtime codex local/rollout.jsonl --evaluate
 - 自定义工具使用自由文本时，`arguments_valid_json` 为 `null`，不触发 JSON 格式扣分。自定义 `exec` 的脚本按未知语义保留，不执行脚本，不把未关联的子命令结果归给外层调用。
 - 该入口支持离线复盘和评估。也可[安装 Codex 插件](../README.zh-CN.md#安装-codex-插件)进行只读复盘。尚不支持 Codex 上下文完整回放、训练样本准入、授权或导出。
 
+### 状态变化与目标进展
+
+共享分析层将资源版本比较保存在 `path_analysis.state_changes`。版本变化本身不说明目标推进。`path_analysis.goal_progress` 单独比较同一目标下的完成标记，记录新增完成数、重新打开数和两个证据位置。
+
+- `runtime` 对应运行时返回的位置。DSH 目标 ID 和目标内容须一致，版本倒退、同版本状态矛盾或输入版本冲突时不作判断。
+- `agent` 对应 Agent 声明的位置。Codex 仅比较同一连续片段内相邻、步骤文本和顺序一致的计划声明。声明不表示工具已接受更新。
+- 只新增完成项为 `progress`，只重新打开为 `regression`，两者同时出现为 `mixed`，完成标记不变为 `unchanged`。没有可比记录时不输出判断。报告不保存目标文本或比较用的摘要，不据此验收任务、分配信用或准入训练。
+
+### 延迟返回
+
+共享分析层用 `path_analysis.delayed_results` 关联同一轮、同一连续片段内的异步任务。适配器提供任务标识、查询是否只读以及返回是否为终态。报告只保留首次待处理返回、中间查询返回和最终返回的坐标，不输出任务标识。标识重复、查询重叠、中途输入、返回缺失或状态冲突时放弃关联。
+
+异常复盘中的 `pending_result_seq` 指向最初的待处理返回，`first_later_output_seq` 仅表示异常返回后的首个可识别输出。两者均不证明决策责任，不改变原始观测、奖励或训练准入。
+
 ### 缺少启动记录时的多步复盘
 
 共享分析层在存在 `result_only` 时输出 `path_analysis.review`，只保存坐标和关系类型。

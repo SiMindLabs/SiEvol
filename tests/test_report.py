@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from sievol.analysis import delayed_rechecks
+from sievol.analysis import delayed_rechecks, inspection_findings
 from sievol.dsh import analyze_decisions
 from sievol.report import batch_report, session_report, single_report
 
@@ -50,6 +50,33 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(single_report(iter(lines)), fallback)
             with self.assertRaises(ValueError):
                 single_report(["bad input"])
+
+    def test_both_review_paths_are_independent(self):
+        lines = events("recovery")
+        trace = analyze_decisions(lines)
+        with (
+            patch("sievol.report._load_engine") as load,
+            patch("sievol.report.analyze_context", side_effect=ValueError("private")),
+        ):
+            engine = load.return_value
+            engine.API_VERSION = 2
+            engine.inspect_requests.return_value = [(6, 16, 21)]
+            text = single_report(iter(lines))
+            self.assertIn("4 → 14 → 19", text)
+            self.assertNotIn("private", text)
+            engine.analyze.assert_not_called()
+        data = inspection_findings(trace, [(6, 16, 21)])
+        self.assertFalse(data["training_eligible"])
+        self.assertEqual(data["trace_id"], trace["trace_id"])
+        for bad in (
+            [(6, 16, 21)] * 2,
+            [(6, 16, 22)],
+            [(6, 21, 21)],
+            [(6, True, 21)],
+            [(6, "private", 21)],
+        ):
+            with self.assertRaises(ValueError):
+                inspection_findings(trace, bad)
 
     def test_delayed_recheck_contract_rejects_invalid_coordinates_and_labels(self):
         report = analyze_decisions(events("recovery"))

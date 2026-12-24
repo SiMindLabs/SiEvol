@@ -1,0 +1,18 @@
+{
+  "displayName": "SiEvol",
+  "shortDescription": "Review agent tool calls",
+  "longDescription": "Review a local Codex session to see which tools the agent requested, which results arrived and what happened after an error. Choose the current thread when available or specify one local rollout. The report flags possible repeats and missing evidence. Event order cannot prove what caused an outcome. Requires local Python 3.10+ for JSONL or Python 3.14+ with zstd for compressed files. The report is returned to your conversation. This skill cannot approve or export training samples.",
+  "developerName": "SiMindLabs",
+  "category": "Developer Tools",
+  "capabilities": [],
+  "websiteURL": "https://github.com/SiMindLabs/SiEvol",
+  "supportURL": "https://github.com/SiMindLabs/SiEvol/issues",
+  "privacyPolicyURL": "https://github.com/SiMindLabs/SiEvol/blob/main/docs/codex-privacy.md",
+  "defaultPrompt": [
+    "Review this Codex session and identify tool requests with missing results.",
+    "Show which actions followed errors and explain what the evidence cannot establish.",
+    "Check the selected local Codex rollout for repeated tool requests."
+  ],
+  "logo": "./assets/sievol.svg",
+  "composerIcon": "./assets/sievol.svg"
+}

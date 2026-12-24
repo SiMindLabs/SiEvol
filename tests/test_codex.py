@@ -11,7 +11,7 @@ from sievol.codex import CODEX
 from sievol.credit import assign_credit
 from sievol.checks import check_execution
 from sievol.evaluation import evaluate
-from sievol.report import session_report
+from sievol.report import session_report, single_report
 
 
 def event(category, kind, **fields):
@@ -345,3 +345,285 @@ class CodexTests(unittest.TestCase):
                 self.assertTrue(json.loads(response.stdout))
             for flag in ("--context", "--sft-candidates", "--sft-split", "--audit"):
                 self.assertEqual(run("sievol", flag).returncode, 2)
+
+
+class DelayedFeedbackTests(unittest.TestCase):
+    @staticmethod
+    def output(key, handle=None):
+        status = f"running with session ID {handle}" if handle else "exited with code 1"
+        return event(
+            "response_item",
+            "function_call_output",
+            call_id=key,
+            output=f"Chunk ID: abcdef\nWall time: 1 seconds\nProcess {status}\nOriginal token count: 1\nOutput:\nprivate",
+        )
+
+    def test_delayed_return_is_review_only(self):
+        from sievol.bad_cases import bad_cases
+
+        trace = CODEX.analyze_decisions(
+            [
+                call(),
+                self.output("a", 987654),
+                call("b", "write_stdin", session_id=987654, chars=""),
+                self.output("b", 987654),
+                call("c", "write_stdin", session_id=987654, chars=""),
+                self.output("c"),
+                event("response_item", "message", role="assistant"),
+            ]
+        )
+        (case,) = bad_cases(trace)["cases"]
+        self.assertEqual(case["scope"], "delayed_result")
+        self.assertEqual(
+            (
+                case["pending_result_seq"],
+                case["result_seq"],
+                case["first_later_output_seq"],
+            ),
+            (1, 5, 6),
+        )
+        self.assertEqual(case["reported_cause"], "unknown")
+        self.assertEqual(case["followup_result_seqs"], [])
+        self.assertIn("0 发起 → 4 查询", session_report(trace))
+        self.assertNotIn("987654", json.dumps(trace))
+        self.assertEqual(assign_credit(trace, [])["windows"], [])
+        self.assertEqual(evaluate(trace)["process"], [])
+
+    def test_ambiguous_lifecycles_are_not_joined(self):
+        poll = call("b", "write_stdin", session_id=12, chars="")
+        for middle in (
+            [call("i", "write_stdin", session_id=12, chars="x"), self.output("i", 12)],
+            [call("i", "write_stdin", session_id=12, chars=""), self.output("i", 13)],
+            [call("i", "write_stdin", session_id=12, chars="")],
+            [call("i"), self.output("i", 12)],
+            [msg("task_started", turn_id="new")],
+            [event("response_item", "message", role="user")],
+            [call("i", "write_stdin", session_id=12, chars=""), result("i")],
+            [call("i", "write_stdin", session_id=12, chars=""), self.output("i")],
+        ):
+            with self.subTest(middle=middle):
+                trace = CODEX.analyze_decisions(
+                    [call(), self.output("a", 12), *middle, poll, self.output("b")]
+                )
+                self.assertEqual(trace["path_analysis"]["delayed_results"], [])
+
+
+class GoalProgressTests(unittest.TestCase):
+    @staticmethod
+    def plan(key, a, b, names=("private-one", "private-two")):
+        return [
+            call(
+                key,
+                "update_plan",
+                plan=[
+                    dict(step=name, status=status)
+                    for name, status in zip(names, (a, b))
+                ],
+            ),
+            result(key),
+        ]
+
+    def test_comparable_declarations_are_not_acceptance(self):
+        trace = CODEX.analyze_decisions(
+            [
+                *self.plan("a", "pending", "pending"),
+                *self.plan("b", "in_progress", "pending"),
+                *self.plan("c", "completed", "pending"),
+                *self.plan("d", "pending", "completed"),
+                *self.plan("e", "pending", "pending"),
+            ]
+        )
+        records = trace["path_analysis"]["goal_progress"]
+        self.assertEqual(
+            [r["direction"] for r in records],
+            ["unchanged", "progress", "mixed", "regression"],
+        )
+        self.assertEqual(
+            records[2],
+            dict(
+                source="agent",
+                from_seq=4,
+                to_seq=6,
+                direction="mixed",
+                newly_completed=1,
+                reopened=1,
+            ),
+        )
+        self.assertEqual(trace["task_outcome"], "unknown")
+        self.assertNotIn("private", json.dumps(trace))
+        self.assertIn("Agent 自报", session_report(trace))
+        self.assertFalse(
+            any(
+                r["reward"] or r["state"]["training_eligible"]
+                for r in trace["transitions"]
+            )
+        )
+        self.assertEqual(assign_credit(trace, [])["windows"], [])
+
+    def test_no_comparison_across_scope_change_gap_or_invalid_update(self):
+        for middle in (
+            self.plan("b", "pending", "pending", ("private-two", "private-one")),
+            self.plan("b", "completed", "pending", ("x", "x")),
+            self.plan("b", "bad", "completed"),
+            [event("response_item", "message", role="user")],
+            [msg("task_started", turn_id="t")],
+            [call("b", "update_plan", plan=[]), result("b")],
+            [
+                event(
+                    "response_item",
+                    "function_call",
+                    call_id="b",
+                    name="update_plan",
+                    arguments="{",
+                ),
+                result("b"),
+            ],
+        ):
+            with self.subTest(middle=middle):
+                trace = CODEX.analyze_decisions(
+                    [
+                        *self.plan("a", "pending", "pending"),
+                        *middle,
+                        *self.plan("c", "completed", "completed"),
+                    ]
+                )
+                self.assertEqual(trace["path_analysis"]["goal_progress"], [])
+
+
+class AnomalyRecheckTests(unittest.TestCase):
+    def test_delayed_outcomes_bind_to_original_requests(self):
+        from sievol.bad_cases import bad_cases
+
+        output = DelayedFeedbackTests.output
+        trace = CODEX.analyze_decisions(
+            [
+                call(),
+                output("a", 123456),
+                call("p", "write_stdin", session_id=123456, chars=""),
+                output("p"),
+                call("inspect", cmd="pwd"),
+                result("inspect"),
+                call("b"),
+                output("b", 654321),
+                call("q", "write_stdin", session_id=654321, chars=""),
+                output("q").replace("exited with code 1", "exited with code 0"),
+            ]
+        )
+        (check,) = trace["path_analysis"]["anomaly_rechecks"]
+        self.assertEqual(
+            check,
+            dict(
+                from_decision_seq=0,
+                from_result_seq=3,
+                to_decision_seq=6,
+                to_result_seq=9,
+                intervening_outputs=1,
+                signal_changes={"nonzero_exit": "cleared"},
+                new_signals=[],
+            ),
+        )
+        (case,) = bad_cases(trace)["cases"]
+        self.assertEqual(case["anomaly_recheck"], check)
+        self.assertEqual(case["reported_cause"], "unknown")
+        self.assertEqual(case["recovery_attempts"], [])
+        self.assertIn("非零退出未再出现", session_report(trace))
+        self.assertNotIn("123456", json.dumps(trace))
+        self.assertNotIn("private", json.dumps(trace))
+        self.assertEqual(assign_credit(trace, [])["windows"], [])
+        self.assertEqual(evaluate(trace)["process"], [])
+
+    def test_optional_inspection_uses_only_normalized_trace(self):
+        from unittest.mock import patch
+
+        lines = [
+            call(),
+            completion("a", 1),
+            result(),
+            call("edit", cmd="touch marker"),
+            result("edit"),
+            call("b"),
+            completion("b", 0),
+            result("b"),
+        ]
+        with (
+            patch("sievol.report._load_engine") as load,
+            patch("sievol.report.analyze_context") as replay,
+        ):
+            engine = load.return_value
+            engine.API_VERSION = 2
+            engine.inspect_requests.return_value = [(2, 4, 7)]
+            report = single_report(iter(lines), adapter=CODEX, plugin=True)
+            self.assertIn("0 → 3 → 5", report)
+            self.assertIn("不支持样本准入", report)
+            self.assertNotIn("private", str(engine.inspect_requests.call_args))
+            replay.assert_not_called()
+            engine.analyze.assert_not_called()
+            engine.inspect_requests.return_value = [(2, "private", 7)]
+            report = single_report(iter(lines), adapter=CODEX)
+            self.assertIn("增强分析不可用", report)
+            self.assertNotIn("private", report)
+            engine.API_VERSION = 1
+            self.assertEqual(
+                single_report(iter(lines), adapter=CODEX),
+                session_report(CODEX.analyze_decisions(lines)),
+            )
+
+    def test_never_skip_uncertain_repeat(self):
+        trace = CODEX.analyze_decisions(
+            [
+                call(),
+                completion("a", 2),
+                result(),
+                call("b"),
+                result("b"),
+                call("c"),
+                completion("c", 0),
+                result("c"),
+            ]
+        )
+        (item,) = trace["path_analysis"]["anomaly_rechecks"]
+        self.assertEqual(item["signal_changes"], {"nonzero_exit": "unknown"})
+        self.assertEqual(item["to_decision_seq"], 3)
+
+    def test_no_recheck_across_gaps_or_overlaps(self):
+        for gap in (
+            [call("missing")],
+            [event("response_item", "message", role="user")],
+            [event("response_item", "message", role="assistant", status="interrupted")],
+            [msg("task_started", turn_id="other")],
+            [
+                event(
+                    "response_item",
+                    "function_call",
+                    call_id="bad",
+                    name="exec_command",
+                    arguments="{",
+                ),
+                result("bad"),
+            ],
+            [result("orphan")],
+        ):
+            with self.subTest(gap=gap):
+                t = CODEX.analyze_decisions(
+                    [
+                        call(),
+                        completion("a", 2),
+                        result(),
+                        *gap,
+                        call("b"),
+                        completion("b", 0),
+                        result("b"),
+                    ]
+                )
+                self.assertEqual(t["path_analysis"]["anomaly_rechecks"], [])
+        t = CODEX.analyze_decisions(
+            [
+                call(),
+                call("b"),
+                completion("a", 1),
+                result(),
+                completion("b", 0),
+                result("b"),
+            ]
+        )
+        self.assertEqual(t["path_analysis"]["anomaly_rechecks"], [])

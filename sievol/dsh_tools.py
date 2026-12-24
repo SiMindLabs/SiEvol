@@ -3,8 +3,8 @@
 import json
 import re
 
-from .evidence import digest as _digest
-from .resources import Resource
+from .evidence import _unique_fields, digest as _digest, reject_constant
+from .resources import GoalSnapshot, Resource
 from .semantics import UNMAPPED_TOOL, Intent, MatchKey
 from .shell import bash_intent, bash_match
 from .trace import Readback
@@ -255,7 +255,11 @@ def output_resources(start, data, observed) -> tuple[Resource, ...]:
         ):
             return ()
         try:
-            value = json.loads(block["text"])
+            value = json.loads(
+                block["text"],
+                object_pairs_hook=_unique_fields,
+                parse_constant=reject_constant,
+            )
         except ValueError:
             return ()
         goal = value.get("goal") if isinstance(value, dict) else None
@@ -264,6 +268,18 @@ def output_resources(start, data, observed) -> tuple[Resource, ...]:
             if resource and (
                 name == "get_goal" or resource.identity == start.match.target
             ):
+                objective, phase = goal.get("objective"), goal.get("phase")
+                if _identifier(objective) and phase in ("active", "complete"):
+                    snapshot = GoalSnapshot(
+                        _digest([goal["id"], objective]),
+                        (phase == "complete",),
+                        goal["revision"],
+                    )
+                    return (
+                        Resource(
+                            resource.kind, resource.identity, resource.version, snapshot
+                        ),
+                    )
                 return (resource,)
         return ()
     if not isinstance(meta, dict):

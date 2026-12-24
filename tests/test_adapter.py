@@ -67,10 +67,12 @@ class AdapterTests(unittest.TestCase):
             trace["transitions"][0]["action"]["requests"][0]["name"], "run_command"
         )
         with patch("sievol.report._load_engine") as engine:
+            engine.return_value.API_VERSION = 1
             self.assertEqual(
                 session_report(trace), single_report(lines, adapter=adapter)
             )
-            engine.assert_not_called()
+            engine.return_value.analyze.assert_not_called()
+            engine.return_value.inspect_requests.assert_not_called()
 
     def test_retry_and_test_scope(self):
         trace = TraceAdapter("demo", decode).analyze_decisions(
@@ -142,3 +144,39 @@ class AdapterTests(unittest.TestCase):
                 TraceAdapter(
                     "demo", decode, replay=lambda *a, **kw: views
                 ).analyze_context(["cat file|unknown"], report_unavailable=True)
+
+
+class DelayedFeedbackTests(unittest.TestCase):
+    def test_export_with_passive_progress_query(self):
+        def export(lines):
+            for i, name in enumerate(lines):
+                req = Request(
+                    0,
+                    str(i),
+                    name,
+                    True,
+                    operation_ref="private-job" if i else None,
+                    passive_query=i > 0,
+                )
+                yield Decision(i * 3, 1, i, StateRef(None), (req,), False)
+                yield ToolAction(i * 3 + 1, 1, i, str(i), name, True)
+                yield ToolObservation(
+                    i * 3 + 2,
+                    1,
+                    i,
+                    str(i),
+                    "no_error_reported",
+                    pending_ref="private-job" if i < 2 else None,
+                    terminal=i == 2,
+                )
+
+        trace = TraceAdapter("demo", export).analyze_decisions(
+            ["export", "progress", "download_status"]
+        )
+        self.assertEqual(
+            trace["path_analysis"]["delayed_results"],
+            [dict(pending_result_seq=2, query_result_seqs=[5], terminal_result_seq=8)],
+        )
+        self.assertNotIn("private-job", str(trace))
+        self.assertIn("1 条延迟返回", session_report(trace))
+        self.assertTrue(all(row["reward"] is None for row in trace["transitions"]))

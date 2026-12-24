@@ -8,9 +8,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from plugins.codex.pack import CATALOG, PLUGIN, PROGRAM, ROOT, build
+from plugins.codex.pack import CATALOG, PLUGIN, PROGRAM, ROOT, build, submission
 
 
 class CodexPluginTests(unittest.TestCase):
@@ -111,6 +112,54 @@ class CodexPluginTests(unittest.TestCase):
         self.assertEqual(
             self.invoke("--", self.session, thread="").stdout, result.stdout
         )
+
+    def test_desktop_submission_runs_the_public_sources(self):
+        archive = submission(self.root / "directory")
+        extracted = self.root / "unpacked"
+        with ZipFile(archive) as package, ZipFile(self.program) as public:
+            manifest = json.loads(package.read(".codex-plugin/plugin.json"))
+            self.assertIs(manifest["requires_local_executor"], True)
+            self.assertEqual(manifest["name"], "sievol")
+            self.assertNotIn("mcpServers", manifest)
+            interface = manifest["interface"]
+            self.assertEqual(manifest["author"]["name"], interface["developerName"])
+            self.assertLessEqual(len(interface["shortDescription"]), 30)
+            self.assertTrue(
+                interface["privacyPolicyURL"].endswith("/docs/codex-privacy.md")
+            )
+            self.assertTrue((ROOT / "docs/codex-privacy.md").is_file())
+            for field in ("logo", "composerIcon"):
+                icon = package.read(interface[field].removeprefix("./"))
+                _, _, w, h = map(
+                    float, ElementTree.fromstring(icon).attrib["viewBox"].split()
+                )
+                self.assertEqual(w, h)
+                self.assertGreaterEqual(w, 48)
+            expected = {
+                ".codex-plugin/plugin.json",
+                "assets/sievol.svg",
+                "skills/review/SKILL.md",
+            }
+            for name in public.namelist():
+                key = name if name == "LICENSE" else "skills/review/scripts/" + name
+                expected.add(key)
+                self.assertEqual(package.read(key), public.read(name))
+            self.assertCountEqual(package.namelist(), expected)
+            package.extractall(extracted)
+        skill = extracted / "skills/review"
+        self.assertIn("python3 -I -B", (skill / "SKILL.md").read_text(encoding="utf-8"))
+        reference = self.invoke()
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", skill / "scripts", self.session],
+            cwd=self.home,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, reference.stdout)
+        self.assertNotIn("private", result.stdout)
+        self.assertFalse(list(extracted.rglob("*.pyc")))
 
     def test_help_does_not_need_a_session(self):
         result = self.invoke("--help", thread="")

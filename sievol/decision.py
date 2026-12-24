@@ -7,8 +7,15 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
 from .feedback import unreviewed
-from .paths import HistoryBoundary, adjacent_file_hints, analyze_paths, review_paths
-from .recovery import shell_chains
+from .paths import (
+    HistoryBoundary,
+    adjacent_file_hints,
+    analyze_paths,
+    delayed_results,
+    review_paths,
+)
+from .recovery import anomaly_rechecks, shell_chains
+from .resources import GoalSnapshot
 from .semantics import UNMAPPED_TOOL, Attempt, Intent, MatchKey, annotate
 from .trace import ToolAction, ToolObservation, index_execution
 from .trajectory import SCHEMA, State, Trajectory, Transition, TurnEnd, link_transitions
@@ -44,6 +51,10 @@ class Request:
     arguments_valid: bool | None  # None for tools with a non-JSON input contract.
     intent: Intent = UNMAPPED_TOOL
     match: MatchKey | None = None
+    # Adapter-scoped opaque handle. Only a passive query may carry feedback back.
+    operation_ref: str | None = None
+    passive_query: bool = False
+    declared_goal: GoalSnapshot | None = None
 
 
 @dataclass(frozen=True)
@@ -286,6 +297,7 @@ def project_decisions(events: Iterable[ExecutionEvent]):
         )
 
     link_transitions(rows, barriers, endings)
+    delayed = delayed_results(decisions, results, barriers)
     return {
         "schema": SCHEMA,
         "context_replayed": False,
@@ -300,6 +312,10 @@ def project_decisions(events: Iterable[ExecutionEvent]):
         "transitions": rows,
         "unmatched_execution": unmatched,
         "path_analysis": {
+            "delayed_results": delayed,
+            "anomaly_rechecks": anomaly_rechecks(
+                decisions, rows, starts, barriers, delayed
+            ),
             **review_paths(decisions, results, barriers),
             **analyze_paths(decisions, starts, results, barriers),
             "shell_chains": shell_chains(decisions, rows, starts, barriers),

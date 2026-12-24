@@ -5,7 +5,8 @@ import re
 
 from .adapter import TraceAdapter
 from .decision import Decision, Request, StateRef
-from .evidence import _unique_fields, reject_constant
+from .evidence import _unique_fields, digest, reject_constant
+from .resources import GoalSnapshot
 from .paths import HistoryBoundary
 from .semantics import Intent, UNMAPPED_TOOL
 from .shell import bash_intent, bash_match
@@ -32,6 +33,25 @@ def _text(item, key):
     return value
 
 
+def _plan_snapshot(plan):
+    if not isinstance(plan, list) or not plan:
+        return None
+    steps = {}
+    for item in plan:
+        if not isinstance(item, dict):
+            return None
+        name, status = item.get("step"), item.get("status")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or name in steps
+            or status not in ("pending", "in_progress", "completed")
+        ):
+            return None
+        steps[name] = status == "completed"
+    return GoalSnapshot(digest(list(steps)), tuple(steps.values()))
+
+
 def _request(item):
     call_id, name = _text(item, "call_id"), _text(item, "name")
     intent = _TOOLS.get(name, UNMAPPED_TOOL)
@@ -47,7 +67,30 @@ def _request(item):
     except (TypeError, ValueError):
         args = None
     if not isinstance(args, dict):
-        return Request(0, call_id, name, False)
+        return Request(
+            0, call_id, name, False, intent if name == "update_plan" else UNMAPPED_TOOL
+        )
+    if name == "update_plan":
+        return Request(
+            0,
+            call_id,
+            name,
+            True,
+            intent,
+            declared_goal=_plan_snapshot(args.get("plan")),
+        )
+    if name == "write_stdin":
+        handle = args.get("session_id")
+        if type(handle) is int and handle >= 0:
+            return Request(
+                0,
+                call_id,
+                name,
+                True,
+                intent,
+                operation_ref=f"process/{handle}",
+                passive_query=args.get("chars") == "",
+            )
     if name == "exec_command" and args.get("shell") in (
         None,
         "bash",
@@ -102,6 +145,11 @@ def _records(lines):
 
 
 # Only the anchored runtime envelope is evidence. Never scan command output.
+_RUNNING_HEADER = re.compile(
+    r"Chunk ID: [0-9a-f]{6,64}\r?\nWall time: [0-9]+(?:\.[0-9]+)? seconds\r?\n"
+    r"Process running with session ID ([0-9]{1,20})\r?\nOriginal token count: [0-9]+\r?\n"
+    r"Output:(?:\r?\n|$)"
+)
 _EXIT_HEADER = re.compile(
     r"Chunk ID: [0-9a-f]{6,64}\r?\nWall time: [0-9]+(?:\.[0-9]+)? seconds\r?\n"
     r"Process exited with code (-?[0-9]{1,3})\r?\nOriginal token count: [0-9]+\r?\n"
@@ -215,7 +263,7 @@ def decode_events(lines):
             if (
                 isinstance(key, str)
                 and key in pending
-                and pending[key][1:] == ("function_call", "exec_command")
+                and pending[key][1:3] == ("function_call", "exec_command")
                 and (not active or item.get("turn_id", active) == active)
                 and type(code) is int
             ):
@@ -253,7 +301,19 @@ def decode_events(lines):
                 raise ValueError(f"line {seq + 1}: missing tool output")
             # Orphans have a separate coordinate and cannot attach to a later request.
             location = pending.pop(key)[0] if match else 0
-            shell = _shell_result(match, item["output"], exits, key)
+            output = item["output"]
+            running = (
+                _RUNNING_HEADER.match(output)
+                if match
+                and match[1] == "function_call"
+                and (match[2] == "exec_command" or match[3] is not None)
+                and isinstance(output, str)
+                else None
+            )
+            if running and key in exits:
+                exits[key] = None
+                running = None
+            shell = _shell_result(match, output, exits, key)
             yield ToolObservation(
                 seq,
                 turn,
@@ -261,6 +321,8 @@ def decode_events(lines):
                 key if match else f"orphan:{seq}",
                 "result_only",
                 shell=shell,
+                pending_ref=f"process/{running[1]}" if running else None,
+                terminal=shell is not None,
             )
             continue
         step += 1
@@ -269,7 +331,10 @@ def decode_events(lines):
             request = _request(item)
             if request.call_id in pending:
                 raise ValueError(f"line {seq + 1}: duplicate pending call")
-            pending[request.call_id] = (step, kind, request.name)
+            if request.name == "write_stdin" and not request.operation_ref:
+                # An unidentifiable interaction may have changed a running task.
+                yield HistoryBoundary(seq)
+            pending[request.call_id] = (step, kind, request.name, request.operation_ref)
             requests = (request,)
         yield Decision(
             seq,

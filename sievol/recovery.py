@@ -1,6 +1,7 @@
-"""Retrospective Bash response patterns. Never attach labels to the policy input."""
+"""Retrospective response patterns and cross-tool anomaly checks. Never attach labels to the policy input."""
 
 from bisect import bisect_right
+from collections import Counter
 from dataclasses import dataclass
 
 from .semantics import Intent
@@ -166,3 +167,110 @@ def shell_chains(decisions, rows, starts, cuts):
             ):
                 break
     return chains
+
+
+def _signal_change(before, after):
+    """Absence is informative only when the same channel was actually observed."""
+    signals = observation_signals(before)
+    observed = observation_signals(after)
+    shell = after.get("shell", {})
+    cleared = set()
+    if after["status"] == "no_error_reported":
+        cleared.add("tool_error")
+    if shell.get("exit_code") == 0:
+        cleared.add("nonzero_exit")
+    if (
+        shell.get("test_summary") == "passed"
+        and not observed
+        and not shell.get("clipped_hint")
+    ):
+        cleared.add("test_failed")
+    return {
+        signal: "repeated"
+        if signal in observed
+        else "cleared"
+        if signal in cleared
+        else "unknown"
+        for signal in signals
+    }
+
+
+def anomaly_rechecks(decisions, rows, starts, barriers, delayed):
+    """Compare consecutive identical requests, without assuming intent or causation."""
+    observations = {
+        o["seq"]: o for row in rows for o in row["observation"] if o["seq"] is not None
+    }
+    terminal = {
+        link["pending_result_seq"]: link["terminal_result_seq"] for link in delayed
+    }
+    positions = [d.seq for d in decisions]
+    cuts = sorted([*barriers, *(d.seq for d in decisions if d.interrupted)])
+    latest = {}
+    generations = Counter()
+    records = []
+    for index, (decision, row) in enumerate(zip(decisions, rows, strict=True)):
+        if decision.interrupted:
+            continue
+        if index and (
+            decision.turn != decisions[index - 1].turn
+            or decision.step != decisions[index - 1].step + 1
+        ):
+            latest.clear()
+        segment = bisect_right(cuts, decision.seq)
+        batch = {}
+        # An unreadable interaction may itself be the next identical request.
+        ambiguous = {
+            r.name
+            for r in decision.requests
+            if not r.operation_ref
+            and (not r.match or not r.match.arguments or r.arguments_valid is not True)
+        }
+        generations.update(ambiguous)
+        for request, obs in zip(decision.requests, row["observation"], strict=True):
+            if request.operation_ref or request.name in ambiguous:
+                continue
+            key = (
+                segment,
+                request.name,
+                generations[request.name],
+                request.match.arguments,
+            )
+            # Same-input siblings have no unique successor or predecessor.
+            start = starts.get((decision.turn, decision.step, request.call_id))
+            if key in batch or (start and start.match != request.match):
+                batch[key] = None
+                continue
+            seq = terminal.get(obs["seq"], obs["seq"])
+            batch[key] = observations.get(seq)
+        for key, obs in batch.items():
+            prior = latest.pop(key, None)
+            if (
+                not obs
+                or obs["status"]
+                not in ("result_only", "tool_error", "no_error_reported")
+                or bisect_right(cuts, obs["seq"]) != segment
+            ):
+                continue
+            if prior:
+                origin, before = prior
+                if before["seq"] >= decision.seq:
+                    # A concurrent copy cannot be a recheck of this outcome.
+                    continue
+                changes = _signal_change(before, obs)
+                if changes:
+                    records.append(
+                        dict(
+                            from_decision_seq=origin,
+                            from_result_seq=before["seq"],
+                            to_decision_seq=decision.seq,
+                            to_result_seq=obs["seq"],
+                            intervening_outputs=index
+                            - bisect_right(positions, before["seq"]),
+                            signal_changes=changes,
+                            new_signals=[
+                                s for s in observation_signals(obs) if s not in changes
+                            ],
+                        )
+                    )
+            latest[key] = decision.seq, obs
+    return records

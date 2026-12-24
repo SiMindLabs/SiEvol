@@ -144,3 +144,26 @@ class RecoveryTests(unittest.TestCase):
         (chain,) = chains(rows)
         self.assertEqual(len(chain["followups"]), 6)
         self.assertEqual(chain["outcome"], "unverified")
+
+
+class SignalComparisonTests(unittest.TestCase):
+    def test_changes_are_per_signal_and_never_task_success(self):
+        for output, changes, new in [
+            (PASS, {"test_failed": "cleared", "nonzero_exit": "unknown"}, []),
+            (ERROR, {"test_failed": "unknown", "nonzero_exit": "repeated"}, []),
+            (
+                "Your command timed out after 12 seconds",
+                {"test_failed": "unknown", "nonzero_exit": "unknown"},
+                ["timeout"],
+            ),
+        ]:
+            with self.subTest(output=output):
+                t = analyze_decisions(
+                    map(json.dumps, events((TEST, FAIL), ("pwd", "ok"), (TEST, output)))
+                )
+                (link,) = t["path_analysis"]["anomaly_rechecks"]
+                self.assertEqual(link["signal_changes"], changes)
+                self.assertEqual(link["new_signals"], new)
+                self.assertEqual(link["intervening_outputs"], 1)
+                self.assertEqual(t["task_outcome"], "unknown")
+                self.assertTrue(all(row["reward"] is None for row in t["transitions"]))

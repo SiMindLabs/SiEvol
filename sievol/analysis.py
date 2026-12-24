@@ -167,6 +167,45 @@ def delayed_rechecks(report: Trajectory, records) -> dict:
     return _review_document(report, findings)
 
 
+def inspection_findings(report: Trajectory, records) -> dict:
+    """Bind observation-only review hints, including returns without a recorded start."""
+    if report["schema"] != SCHEMA:
+        raise ValueError("expected a trajectory")
+    windows = {
+        (r["from_result_seq"], r["to_result_seq"]): r
+        for r in report["path_analysis"].get("anomaly_rechecks", [])
+    }
+    targets = {
+        obs["seq"]: (row["seq"], req["block"])
+        for row in report["transitions"]
+        if not row["quality"]["interrupted"]
+        for req, obs in paired_requests(row)
+        if obs["status"] in ("no_error_reported", "result_only")
+        and not observation_signals(obs)
+    }
+    findings = []
+    for start, target, end in records:
+        if any(type(seq) is not int for seq in (start, target, end)):
+            raise ValueError("invalid inspection coordinate")
+        window = windows.pop((start, end), None)
+        if not window or target not in targets:
+            raise ValueError("unknown or duplicate inspection")
+        seq, block = targets[target]
+        if not start < seq < target < window["to_decision_seq"] < end:
+            raise ValueError("inspection outside observation window")
+        findings.append(
+            dict(
+                kind="inspect_request",
+                decision_seq=seq,
+                block=block,
+                evidence=[start, target, end],
+                from_decision_seq=window["from_decision_seq"],
+                to_decision_seq=window["to_decision_seq"],
+            )
+        )
+    return _review_document(report, findings)
+
+
 def review_findings(report: Trajectory, candidates: Iterable[Candidate]) -> dict:
     """Publish trace-bound review suggestions without analyzer diagnostics or scores."""
     results = _results(report)

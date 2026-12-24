@@ -38,6 +38,9 @@ class ToolObservation:
     failure_signal: bytes | None = None
     outputs: tuple[Resource, ...] = ()
     shell: ShellResult | None = None
+    # Lifecycle evidence stays internal. Never emit runtime handles in reports.
+    pending_ref: str | None = None
+    terminal: bool = False
 
 
 def index_execution(events):

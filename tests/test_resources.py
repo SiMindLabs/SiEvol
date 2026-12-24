@@ -112,6 +112,48 @@ class ResourceTests(unittest.TestCase):
         targets = [e["to_result_seq"] for e in self.paths()["resource_links"]]
         self.assertTrue({10, 35, 45}.isdisjoint(targets))
 
+    def test_only_comparable_goal_versions_show_progress(self):
+        from sievol.report import session_report
+
+        trace = self.report()
+        self.assertEqual(
+            trace["path_analysis"]["goal_progress"],
+            [
+                dict(
+                    source="runtime",
+                    from_seq=40,
+                    to_seq=45,
+                    direction="progress",
+                    newly_completed=1,
+                    reopened=0,
+                )
+            ],
+        )
+        self.assertIn("运行时记录", session_report(trace))
+        self.assertEqual(trace["task_outcome"], "unknown")
+        block = self.events[45]["data"]["message"]["content"][0]
+        original = block["text"]
+        for change in (
+            {"objective": "different"},
+            {"phase": "unknown"},
+            {"revision": 2},
+            {"revision": 1},
+            {"objective": None},
+        ):
+            with self.subTest(change=change):
+                value = json.loads(original)
+                value["goal"].update(change)
+                block["text"] = json.dumps(value)
+                self.assertEqual(self.paths()["goal_progress"], [])
+        block["text"] = original
+        self.change(
+            45,
+            "update_goal",
+            {"goal_id": "fixture-goal", "revision": 1, "action": "complete"},
+        )
+        self.assertTrue(self.paths()["version_conflicts"])
+        self.assertFalse(self.paths()["goal_progress"])
+
     def test_version_conflict_is_not_a_dependency(self):
         self.change(
             45,
@@ -165,6 +207,9 @@ class ResourceTests(unittest.TestCase):
             (retry["failure_result_seq"], retry["attempt_result_seq"]), (35, 40)
         )
         self.assertEqual(retry["status"], "unverified")
+        (check,) = path["anomaly_rechecks"]
+        self.assertEqual(check["signal_changes"], {"tool_error": "cleared"})
+        self.assertEqual((check["from_result_seq"], check["to_result_seq"]), (35, 40))
 
     def test_input_mismatch_and_history_cut(self):
         self.events[9]["data"]["arguments"] = '{"file_path":"other.txt"}'

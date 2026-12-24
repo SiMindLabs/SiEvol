@@ -9,7 +9,7 @@ from pathlib import Path
 import sysconfig
 
 from .adapter import open_trace, runtime_adapter
-from .analysis import delayed_rechecks
+from .analysis import delayed_rechecks, inspection_findings
 from .benchmark import verified_sessions
 from .credit import assign_credit
 from .dsh import DSH
@@ -126,7 +126,36 @@ def _highlights(trace, locations, anomalies, rows):
     """Show observed rechecks and repeats first. Do not turn them into labels."""
     covered = set()
     repeated = set()
+    paths = trace["path_analysis"]
     windows = assign_credit(trace, [])["windows"]
+    detailed = {
+        w["anchor"]["result_seq"]
+        for w in windows
+        if w["pattern"] in ("recheck_passed", "recheck_failed")
+    }
+    for item in paths.get("anomaly_rechecks", []):
+        if item["from_result_seq"] in detailed:
+            continue
+        change = item["signal_changes"]
+        if (
+            all(status == "unknown" for status in change.values())
+            and not item["new_signals"]
+        ):
+            continue
+        start, end = item["from_decision_seq"], item["to_decision_seq"]
+        covered.add(locations[item["from_result_seq"]])
+        labels = {"repeated": "再次出现", "cleared": "未再出现", "unknown": "无法核实"}
+        details = [SIGNALS[s] + labels[v] for s, v in change.items()]
+        details.extend("新增" + SIGNALS[s] for s in item["new_signals"])
+        gap = item["intervening_outputs"]
+        interval = f"（中间有 {gap} 次输出）" if gap else ""
+        yield f"{start} → {end} 相同请求{interval}，{'，'.join(details)}。"
+    for link in paths.get("delayed_results", []):
+        end = locations[link["terminal_result_seq"]]
+        if end in anomalies and end not in covered:
+            start = locations[link["pending_result_seq"]]
+            covered.add(end)
+            yield f"{start} 发起 → {end} 查询时返回异常。仅凭返回位置无法判断责任。"
     checked = {w["steps"][-1]["result_seq"] for w in windows}
     for link in trace["path_analysis"]["candidate_links"]:
         a, b = locations[link["from_result_seq"]], locations[link["to_result_seq"]]
@@ -208,6 +237,38 @@ def session_report(trace, *, plugin=False):
     if plugin and not rows and not counts["unmatched"]:
         return "当前会话还没有可复盘的模型决策。"
     lines = ["# SiEvol 决策复盘", "", _overview(counts, trace["source"])]
+    paths = trace["path_analysis"]
+    rechecks = paths.get("anomaly_rechecks", [])
+    if rechecks:
+        lines.extend(
+            [
+                "",
+                f"发现 {len(rechecks):,} 组异常后的相同请求。仅比较返回信号，无法据此确认哪一步修复了问题。",
+            ]
+        )
+    states = Counter(link["state"] for link in paths.get("state_changes", []))
+    if states:
+        lines.extend(
+            [
+                "",
+                f"资源版本比较中，{states['changed']} 次变化，{states['unchanged']} 次未变。",
+            ]
+        )
+    progress = paths.get("goal_progress", [])
+    if progress:
+        lines.extend(["", "目标完成标记变化（不代表任务已验收）"])
+        for source, label in (("runtime", "运行时记录"), ("agent", "Agent 自报")):
+            counts = Counter(e["direction"] for e in progress if e["source"] == source)
+            if counts:
+                lines.append(
+                    f"- {label}的 {counts.total()} 次比较中，{counts['progress']} 次推进，"
+                    f"{counts['regression']} 次回退，{counts['mixed']} 次有进有退，{counts['unchanged']} 次未变。"
+                )
+    delayed = paths.get("delayed_results", [])
+    if delayed:
+        lines.extend(
+            ["", f"通过任务标识关联到 {len(delayed):,} 条延迟返回，关联仅供复核。"]
+        )
     review = trace["path_analysis"].get("review")
     if review:
         ordered = len(review["observed_order"])
@@ -368,16 +429,29 @@ def _load_engine():
         raise ImportError("unavailable analysis engine")
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
-    if module.API_VERSION != 1:
+    if module.API_VERSION not in (1, 2):
         raise ValueError("incompatible analysis engine")
     return module
 
 
+def _inspection_report(trace, engine):
+    if engine.API_VERSION != 2 or not trace["path_analysis"].get("anomaly_rechecks"):
+        return ""
+    findings = inspection_findings(trace, engine.inspect_requests(trace))["findings"]
+    if not findings:
+        return ""
+    lines = ["", "", "## 建议复核的中间请求", ""]
+    for item in findings[:5]:
+        lines.append(
+            f"- 决策 {item['from_decision_seq']} → {item['decision_seq']} → {item['to_decision_seq']}。"
+            f"核对中间请求（块 {item['block']}）是否影响了复查结果。"
+        )
+    lines.extend(["", "这些位置仅供复核，不能据此确定修复贡献或训练资格。"])
+    return "\n".join(lines)
+
+
 def _single_report(stream, adapter, plugin):
-    """Use the same input snapshot for replay and fallback, including non-seekable input."""
-    # The native extension currently consumes DSH event payloads only.
-    if adapter is not DSH:
-        return session_report(adapter.analyze_decisions(stream), plugin=plugin)
+    """Read once. Normalized review does not depend on runtime-specific replay."""
     unavailable = "\n\n增强分析不可用，已显示基础报告。"
     try:
         engine = _load_engine()
@@ -388,34 +462,47 @@ def _single_report(stream, adapter, plugin):
         )
     if engine is None:
         return session_report(adapter.analyze_decisions(stream), plugin=plugin)
-    source = list(stream)
+    extra = ""
+    if adapter is DSH:
+        source = list(stream)
+        try:
+            with StringIO() as replay:
+                trace = analyze_context(source, verify_source=True, replay_input=replay)
+                replay.seek(0)
+                events = {
+                    e["seq"]: e["data"]
+                    for e in (json.loads(line) for line in replay if line.strip())
+                    if "data" in e
+                }
+            findings = delayed_rechecks(trace, engine.analyze(trace, events))[
+                "findings"
+            ]
+        except Exception:
+            # Replay and engine diagnostics may contain raw user data.
+            trace = adapter.analyze_decisions(source)
+            extra = unavailable
+        else:
+            if findings:
+                lines = ["", "", "## 延迟复查", ""]
+                for item in findings:
+                    lines.append(
+                        f"- 决策 {item['decision_seq']} → {item['recheck_seq']} 同参复查。"
+                        f"{RECHECK_LABELS[item['outcome']]}。"
+                    )
+                lines.extend(
+                    ["", "复查只反映局部观测变化，无法据此确定中间哪一步起了作用。"]
+                )
+                extra = "\n".join(lines)
+    else:
+        trace = adapter.analyze_decisions(stream)
+    basic = session_report(trace, plugin=plugin)
     try:
-        with StringIO() as replay:
-            trace = analyze_context(source, verify_source=True, replay_input=replay)
-            replay.seek(0)
-            events = {
-                e["seq"]: e["data"]
-                for e in (json.loads(line) for line in replay if line.strip())
-                if "data" in e
-            }
-        basic = session_report(trace, plugin=plugin)
-        findings = delayed_rechecks(trace, engine.analyze(trace, events))["findings"]
+        inspection = _inspection_report(trace, engine)
     except Exception:
-        # Adapter/engine errors can contain raw user data. Keep the basic parser strict.
-        return (
-            session_report(adapter.analyze_decisions(source), plugin=plugin)
-            + unavailable
-        )
-    if not findings:
-        return basic
-    lines = [basic, "", "## 延迟复查", ""]
-    for item in findings:
-        lines.append(
-            f"- 决策 {item['decision_seq']} → {item['recheck_seq']} 同参复查。"
-            f"{RECHECK_LABELS[item['outcome']]}。"
-        )
-    lines.extend(["", "复查只反映局部观测变化，无法据此确定中间哪一步起了作用。"])
-    return "\n".join(lines)
+        return basic + unavailable
+    if inspection and extra == unavailable:
+        extra = "\n\n上下文复查不可用，以下仅依据已记录的返回。"
+    return basic + extra + inspection
 
 
 def single_report(stream, *, adapter=DSH, plugin=False):

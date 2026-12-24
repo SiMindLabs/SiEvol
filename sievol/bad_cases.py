@@ -1,6 +1,7 @@
 """Reference-only failure review. Separate observations, claims and decision labels."""
 
 from collections import Counter, defaultdict
+from copy import deepcopy
 
 from .evidence import document_id
 from .trajectory import SCHEMA, observation_signals, paired_requests
@@ -61,6 +62,15 @@ def bad_cases(report, attributions=None):
         item["failure_result_seq"]: item["upstream_result_seqs"]
         for item in paths["reported_failure_origins"]
     }
+    later = {
+        item["result_seq"]: item["first_later_output_seq"]
+        for item in paths.get("review", {}).get("observed_order", [])
+    }
+    delayed = {
+        item["terminal_result_seq"]: item["pending_result_seq"]
+        for item in paths.get("delayed_results", [])
+    }
+    rechecks = {r["from_result_seq"]: r for r in paths.get("anomaly_rechecks", [])}
     cases = []
     locations = {}
     for row in report["transitions"]:
@@ -76,8 +86,12 @@ def bad_cases(report, attributions=None):
             if not signals:
                 continue
             chain = chains.get(seq)
-            if request["name"] != "bash":
+            if seq in delayed:
+                scope = "delayed_result"
+            elif "shell" not in obs and not chain:
                 scope = "other_tool"
+            elif obs["status"] == "result_only":
+                scope = "shell_result"
             elif len(row["action"]["requests"]) > 1:
                 scope = "parallel_bash"
             else:
@@ -87,6 +101,9 @@ def bad_cases(report, attributions=None):
                     **location,
                     signals=list(signals),
                     scope=scope,
+                    anomaly_recheck=deepcopy(rechecks.get(seq)),
+                    pending_result_seq=delayed.get(seq),
+                    first_later_output_seq=later.get(seq),
                     hints=_hints(obs),
                     exit_code=obs.get("shell", {}).get("exit_code"),
                     reported_origins=[dict(locations[r]) for r in origins.get(seq, [])],

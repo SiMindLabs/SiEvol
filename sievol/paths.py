@@ -97,6 +97,47 @@ def _compare(prior, request, result, observations, recoveries):
     return {**link, "kind": kind}
 
 
+def _goal_progress(decisions, observations, resources, cuts):
+    """Keep runtime state and agent declarations in distinct evidence streams."""
+    records = []
+    conflicts = {edge["to_result_seq"] for edge in resources.conflicts}
+    for change in resources.changes:
+        if change["resource_type"] != "goal":
+            continue
+        start, end = change["from_result_seq"], change["to_result_seq"]
+        if start in conflicts or end in conflicts:
+            continue
+        before, after = observations[start].outputs, observations[end].outputs
+        if len(before) == len(after) == 1 and before[0].goal:
+            record = before[0].goal.compare(after[0].goal, start, end, "runtime")
+            if record:
+                records.append(record)
+
+    previous = None
+    for decision in decisions:
+        if decision.interrupted:
+            previous = None
+            continue
+        updates = [
+            r
+            for r in decision.requests
+            if r.declared_goal or r.intent.operation == "update_goal"
+        ]
+        if not updates:
+            continue
+        snapshot = updates[0].declared_goal if len(updates) == 1 else None
+        if not snapshot or updates[0].arguments_valid is not True:
+            previous = None
+            continue
+        segment = decision.turn, bisect_right(cuts, decision.seq)
+        if previous and previous[0] == segment:
+            record = previous[2].compare(snapshot, previous[1], decision.seq, "agent")
+            if record:
+                records.append(record)
+        previous = segment, decision.seq, snapshot
+    return sorted(records, key=lambda item: item["to_seq"])
+
+
 def analyze_paths(decisions, starts, results, barriers):
     """Track the last observation per target within an uninterrupted turn."""
     observations = {obs.seq: obs for obs in results.values()}
@@ -161,6 +202,7 @@ def analyze_paths(decisions, starts, results, barriers):
         "candidate_links": links,
         "resource_links": resources.links,
         "state_changes": resources.changes,
+        "goal_progress": _goal_progress(decisions, observations, resources, cuts),
         "version_conflicts": resources.conflicts,
         "recoveries": list(recoveries.values()),
         "declared_links": [],
@@ -376,3 +418,60 @@ def review_paths(decisions, results, barriers):
                 )
             )
     return {"review": {"observed_order": followups, "hypotheses": candidates}}
+
+
+def delayed_results(decisions, results, barriers):
+    """Link one pending return to a terminal passive query by explicit handle.
+
+    These are review coordinates, never replacement observations. Reject the
+    whole group on reuse, intervention, overlapping queries or missing returns.
+    """
+    cuts = sorted([*barriers, *(d.seq for d in decisions if d.interrupted)])
+    groups = {}
+    invalid = set()
+    for decision in decisions:
+        segment = bisect_right(cuts, decision.seq)
+        for request in decision.requests:
+            result = results.get((decision.turn, decision.step, request.call_id))
+            pending = result.pending_ref if result else None
+            ref = request.operation_ref or pending
+            if not ref:
+                continue
+            key = (decision.turn, segment, ref)
+            if pending and pending != ref:
+                invalid.add((decision.turn, segment, pending))
+                invalid.add(key)
+            if (
+                decision.interrupted
+                or not result
+                or result.seq <= decision.seq
+                or bisect_right(cuts, result.seq) != segment
+                or result.status
+                not in ("result_only", "tool_error", "no_error_reported")
+                or request.arguments_valid is not True
+            ):
+                invalid.add(key)
+                continue
+            group = groups.setdefault(key, [])
+            if group:
+                if (
+                    not request.passive_query
+                    or request.operation_ref != ref
+                    or group[-1].seq >= decision.seq
+                    or group[-1].terminal
+                ):
+                    invalid.add(key)
+            elif request.operation_ref or request.passive_query or not pending:
+                invalid.add(key)
+            if bool(pending) == result.terminal:
+                invalid.add(key)
+            group.append(result)
+    return [
+        dict(
+            pending_result_seq=group[0].seq,
+            query_result_seqs=[r.seq for r in group[1:-1]],
+            terminal_result_seq=group[-1].seq,
+        )
+        for key, group in groups.items()
+        if key not in invalid and len(group) >= 2 and group[-1].terminal
+    ]

@@ -4,12 +4,59 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class GoalSnapshot:
+    """Completion flags in a fixed scope. Never serialize the scope or criteria."""
+
+    scope: bytes
+    completed: tuple[bool, ...]
+    revision: int | None = None
+
+    def compare(self, after, start, end, source):
+        if (
+            not after
+            or not self.scope
+            or self.scope != after.scope
+            or not self.completed
+            or len(self.completed) != len(after.completed)
+            or any(type(v) is not bool for v in self.completed + after.completed)
+            or (self.revision is None) != (after.revision is None)
+        ):
+            return None
+        if self.revision is not None and (
+            after.revision < self.revision
+            or (after.revision == self.revision and self.completed != after.completed)
+        ):
+            return None
+        gained = lost = 0
+        for old, new in zip(self.completed, after.completed):
+            gained += new and not old
+            lost += old and not new
+        if gained and lost:
+            direction = "mixed"
+        elif gained:
+            direction = "progress"
+        elif lost:
+            direction = "regression"
+        else:
+            direction = "unchanged"
+        return dict(
+            source=source,
+            from_seq=start,
+            to_seq=end,
+            direction=direction,
+            newly_completed=gained,
+            reopened=lost,
+        )
+
+
+@dataclass(frozen=True)
 class Resource:
     """Ephemeral equality tokens. Only kind and event references leave this layer."""
 
     kind: str
     identity: bytes
     version: bytes | None = None
+    goal: GoalSnapshot | None = None
 
     @property
     def key(self):

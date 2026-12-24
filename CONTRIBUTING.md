@@ -16,3 +16,9 @@ python3 -m unittest discover -s tests -p test_codex_plugin.py
 ```
 
 For an installation check, set `CODEX_HOME` to an empty temporary directory, run `codex plugin marketplace add .` from the repository root, then run `codex plugin add sievol@simindlabs` and `codex plugin list -m simindlabs`. Keep the temporary configuration separate from your personal Codex settings.
+
+## Desktop directory submission
+
+Run `python3 plugins/codex/pack.py --submission` to create a skills-only review ZIP in `local/directory/`. This command never uploads files. The ZIP contains the same public Python sources as the Git marketplace bundle, expanded for inspection. The skill calls the local interpreter and returns its report to the host conversation. See the [privacy policy](docs/codex-privacy.md).
+
+Before submitting, verify the published privacy link and publisher identity. Test a clean desktop installation with a synthetic rollout, an ambiguous thread and an invalid file. Check that help works without a session, reports omit raw content, and requests to approve or export samples produce no files. Follow the [desktop submission instructions](https://developers.openai.com/plugins/deploy/desktop-only) and [directory review process](https://developers.openai.com/plugins/deploy/submission).
