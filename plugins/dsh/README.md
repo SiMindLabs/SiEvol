@@ -18,10 +18,10 @@ Use `/sievol review 19` with your own decision number. Verify the original input
 dsh plugin --profile web add @simindlabs/sievol
 ```
 
-也可以从 [GitHub Releases](https://github.com/SiMindLabs/SiEvol/releases) 下载基础版安装包和 `SHA256SUMS`。核对 SHA-256 后，在下载目录执行以下命令。以 0.2.0 为例，文件名应与下载版本一致。
+也可以从 [GitHub Releases](https://github.com/SiMindLabs/SiEvol/releases) 下载基础版安装包和 `SHA256SUMS`。核对 SHA-256 后，在下载目录执行以下命令。以 0.3.0 为例，文件名应与下载版本一致。
 
 ```sh
-dsh plugin --profile web add ./simindlabs-sievol-0.2.0.tgz
+dsh plugin --profile web add ./simindlabs-sievol-0.3.0.tgz
 ```
 
 如需自行构建，可在源码仓库根目录运行 `python3 plugins/dsh/pack.py`，然后进入 `local/plugins/` 执行上面的安装命令。

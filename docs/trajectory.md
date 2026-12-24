@@ -146,7 +146,7 @@ python3 tools/check_dsh_plugin.py
 在完成上面的依赖安装后运行以下命令。生成器只处理基础版，默认本地包、源码目录和带原生扩展的增强包均标记为私有。
 
 ```sh
-python3 tools/check_dsh_plugin.py --candidate local/release/0.2.0
+python3 tools/check_dsh_plugin.py --candidate local/release/0.3.0
 ```
 
 验证程序对同一个归档执行隔离安装、命令测试和 npm 离线模拟发布，再用 DSH 解析器核对插件索引与安装目标。输出包括安装包、`SHA256SUMS` 和 `index.template.json`。模板的发布时间留空，不能作为正式索引分发。命令不会上传任何文件。

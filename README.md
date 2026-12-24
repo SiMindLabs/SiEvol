@@ -9,6 +9,8 @@
 
 An agent may need several attempts to complete a task. SiEvol turns DeepSeek Harness (DSH) and Codex logs into a common decision trajectory so you can trace what happened after a failure. Training inputs include only context available before the decision.
 
+**[v0.3.0](https://github.com/SiMindLabs/SiEvol/releases/tag/v0.3.0)** connects delayed results to the requests that started them. Compare error signals across identical requests and see goal updates reported by the runtime or the agent. A change in the report alone cannot establish which action caused it.
+
 ## Core features
 
 - **[Trajectory Reconstruction](docs/trajectory.md)** — Locate decisions in multi-step traces, identify what each action does, match tool requests to results, and reconstruct context where replay evidence is available.

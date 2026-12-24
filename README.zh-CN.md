@@ -9,6 +9,8 @@
 
 一次任务可能先失败，经过排查和修改才通过。SiEvol 将 DeepSeek Harness（DSH）与 Codex 的执行记录整理成统一的决策轨迹，帮助你追踪异常后的动作。构造训练样本时，只使用决策前可见的上下文。
 
+**[v0.3.0](https://github.com/SiMindLabs/SiEvol/releases/tag/v0.3.0)** 支持将延迟返回的结果追溯到最初的请求，比较相同请求前后的异常信号，并分别展示运行时记录和 Agent 自报的目标进展。仅凭这些变化还无法确定是哪一步解决了问题。
+
 ## 核心能力
 
 - **[决策轨迹重建](docs/trajectory.md)（Trajectory Reconstruction）** — 解析多步执行轨迹，定位决策并识别动作语义，关联工具请求与执行结果，在有回放证据时重建决策前后的状态与上下文。
