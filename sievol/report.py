@@ -429,13 +429,15 @@ def _load_engine():
         raise ImportError("unavailable analysis engine")
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
-    if module.API_VERSION not in (1, 2):
+    if module.API_VERSION not in (1, 2, 3):
         raise ValueError("incompatible analysis engine")
     return module
 
 
 def _inspection_report(trace, engine):
-    if engine.API_VERSION != 2 or not trace["path_analysis"].get("anomaly_rechecks"):
+    if engine.API_VERSION not in (2, 3) or not trace["path_analysis"].get(
+        "anomaly_rechecks"
+    ):
         return ""
     findings = inspection_findings(trace, engine.inspect_requests(trace))["findings"]
     if not findings:
@@ -463,20 +465,27 @@ def _single_report(stream, adapter, plugin):
     if engine is None:
         return session_report(adapter.analyze_decisions(stream), plugin=plugin)
     extra = ""
-    if adapter is DSH:
+    normalized = engine.API_VERSION == 3
+    if adapter.replay is not None and (normalized or adapter is DSH):
         source = list(stream)
         try:
-            with StringIO() as replay:
-                trace = analyze_context(source, verify_source=True, replay_input=replay)
-                replay.seek(0)
-                events = {
-                    e["seq"]: e["data"]
-                    for e in (json.loads(line) for line in replay if line.strip())
-                    if "data" in e
-                }
-            findings = delayed_rechecks(trace, engine.analyze(trace, events))[
-                "findings"
-            ]
+            if normalized:
+                trace = adapter.analyze_context(source, verify_source=True)
+                records = engine.analyze(trace)
+            else:
+                # Legacy DSH-only extensions require the original replay events.
+                with StringIO() as replay:
+                    trace = analyze_context(
+                        source, verify_source=True, replay_input=replay
+                    )
+                    replay.seek(0)
+                    events = {
+                        e["seq"]: e["data"]
+                        for e in (json.loads(line) for line in replay if line.strip())
+                        if "data" in e
+                    }
+                records = engine.analyze(trace, events)
+            findings = delayed_rechecks(trace, records)["findings"]
         except Exception:
             # Replay and engine diagnostics may contain raw user data.
             trace = adapter.analyze_decisions(source)

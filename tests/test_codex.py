@@ -48,6 +48,28 @@ def completion(key, code):
 
 
 class CodexTests(unittest.TestCase):
+    def test_proposal_identity_precedes_execution(self):
+        lines = [
+            call(cmd="head /tmp/private.txt"),
+            result(),
+            call("b", cmd="tail /tmp/private.txt"),
+        ]
+        trace = CODEX.analyze_decisions(lines)
+
+        def refs(t):
+            return [r["evidence"]["request_refs"][0] for r in t["transitions"]]
+
+        before, after = refs(trace)
+        self.assertIsNotNone(before["target_ref"])
+        self.assertEqual(before["target_ref"], after["target_ref"])
+        self.assertNotEqual(before["method_ref"], after["method_ref"])
+        self.assertNotEqual(before["input_ref"], after["input_ref"])
+        self.assertEqual(
+            refs(trace), refs(CODEX.analyze_decisions(lines + [result("b")]))
+        )
+        self.assertEqual(trace["path_analysis"]["executed_requests"], [])
+        self.assertNotIn("private", json.dumps(refs(trace)))
+
     def test_parallel_returns_and_mirrors(self):
         trace = CODEX.analyze_decisions(
             [

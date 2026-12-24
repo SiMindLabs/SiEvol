@@ -20,6 +20,10 @@
 
 核心负责构建六元组、关联前后状态和分析决策路径。`result_only` 保留返回坐标，启动坐标为空，执行证据不完整，不能据此连接下一步或通过样本准入。完整上下文回放与独立请求核对另行进行。
 
+适配器可在 `Request` 和 `ToolAction` 上分别提供完整输入的临时比较键 `input_key`。只有请求与启动参数一致且存在返回，`path_analysis.executed_requests` 才会记录结果坐标、同参编号、测试可比性和显示缺失标记。DSH 按原始参数字符串精确比较。编号只供本次轨迹内同一轮、同一工具的请求比较，不导出参数或比较键。编号相同不保证两个决策之间的上下文连续，也不能证明修复有效。
+
+`evidence.request_refs` 按请求顺序记录决策当时可以比较的输入、目标和方法编号。输入相同可用于核对原样重试。只有单一操作指向明确的绝对路径，且能识别程序时，才比较访问目标和方法。编号仅在同一会话、同一轮内有意义。缺失值不参与比较。DSH 与 Codex 都提供请求证据，是否实际执行、结果是否可见需要另行核对。
+
 ### 复用语义分析与回放
 
 - 只有确认工具使用 Bash 语义时，才将命令交给 `bash_intent` 并用 `bash_match(args, command_field="cmd")` 生成比较键。保留完整参数，避免将不同工作目录的命令误判为同一次复测。DSH 继续使用 `command` 字段和原有规则标识。
@@ -146,7 +150,7 @@ python3 tools/check_dsh_plugin.py
 在完成上面的依赖安装后运行以下命令。生成器只处理基础版，默认本地包、源码目录和带原生扩展的增强包均标记为私有。
 
 ```sh
-python3 tools/check_dsh_plugin.py --candidate local/release/0.2.0
+python3 tools/check_dsh_plugin.py --candidate local/release/0.4.0
 ```
 
 验证程序对同一个归档执行隔离安装、命令测试和 npm 离线模拟发布，再用 DSH 解析器核对插件索引与安装目标。输出包括安装包、`SHA256SUMS` 和 `index.template.json`。模板的发布时间留空，不能作为正式索引分发。命令不会上传任何文件。

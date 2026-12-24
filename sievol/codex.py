@@ -70,6 +70,7 @@ def _request(item):
         return Request(
             0, call_id, name, False, intent if name == "update_plan" else UNMAPPED_TOOL
         )
+    input_key = digest(item["arguments"])
     if name == "update_plan":
         return Request(
             0,
@@ -78,6 +79,7 @@ def _request(item):
             True,
             intent,
             declared_goal=_plan_snapshot(args.get("plan")),
+            input_key=input_key,
         )
     if name == "write_stdin":
         handle = args.get("session_id")
@@ -90,6 +92,7 @@ def _request(item):
                 intent,
                 operation_ref=f"process/{handle}",
                 passive_query=args.get("chars") == "",
+                input_key=input_key,
             )
     if name == "exec_command" and args.get("shell") in (
         None,
@@ -107,8 +110,9 @@ def _request(item):
             True,
             bash_intent(args.get("cmd"), rule_prefix="codex"),
             bash_match(args, command_field="cmd"),
+            input_key=input_key,
         )
-    return Request(0, call_id, name, True, intent)
+    return Request(0, call_id, name, True, intent, input_key=input_key)
 
 
 def _records(lines):

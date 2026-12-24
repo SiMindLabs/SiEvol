@@ -17,10 +17,20 @@ def decode(lines):
     for i, line in enumerate(lines):
         command, outcome = line.strip().split("|")
         key = bash_match({"cmd": command}, command_field="cmd")
-        req = Request(0, "call", "run_command", True, bash_intent(command), key)
+        req = Request(
+            0,
+            "call",
+            "run_command",
+            True,
+            bash_intent(command),
+            key,
+            input_key=key.arguments,
+        )
         seq = 4 * i + 1
         yield Decision(seq, 1, i, StateRef(seq - 1), (req,), False)
-        yield ToolAction(seq + 1, 1, i, req.call_id, req.name, True, key)
+        yield ToolAction(
+            seq + 1, 1, i, req.call_id, req.name, True, key, input_key=key.arguments
+        )
         evidence = dict(
             source="demo",
             exit_code=int(outcome == "failed"),
@@ -73,6 +83,32 @@ class AdapterTests(unittest.TestCase):
             )
             engine.return_value.analyze.assert_not_called()
             engine.return_value.inspect_requests.assert_not_called()
+
+    def test_normalized_review_passes_only_the_replayed_trajectory(self):
+        def replay(text, **options):
+            self.assertTrue(options["verify_source"])
+            return [dict(snapshot(), before_seq=4 * i + 1) for i in range(3)]
+
+        adapter = TraceAdapter("demo", decode, replay=replay)
+        lines = ["pytest -q|failed", "cat private_path|unknown", "pytest -q|passed"]
+        with patch("sievol.report._load_engine") as load:
+            engine = load.return_value
+            engine.API_VERSION = 3
+            engine.analyze.return_value = [(3, 11, "test_failed_to_passed")]
+            engine.inspect_requests.return_value = []
+            text = single_report(iter(lines), adapter=adapter)
+            self.assertIn("1 → 9 同参复查", text)
+            engine.analyze.assert_called_once()
+            (trace,) = engine.analyze.call_args.args
+            self.assertTrue(trace["context_replayed"])
+            facts = trace["path_analysis"]["executed_requests"]
+            self.assertEqual([f["request_ref"] for f in facts], [0, 1, 0])
+            self.assertEqual([f["test_comparable"] for f in facts], [True, False, True])
+            self.assertNotIn("private_path", str(trace))
+            self.assertNotIn("input_key", str(trace))
+            engine.analyze.reset_mock()
+            single_report(iter(lines), adapter=TraceAdapter("demo", decode))
+            engine.analyze.assert_not_called()
 
     def test_retry_and_test_scope(self):
         trace = TraceAdapter("demo", decode).analyze_decisions(

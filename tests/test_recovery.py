@@ -43,6 +43,19 @@ def chains(rows):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_exact_execution_requires_unchanged_raw_arguments(self):
+        rows = events((TEST, FAIL), (TEST, PASS), (TEST, PASS))
+        # Both parse to the same object, but only the first and last executions
+        # agree with their respective model requests byte for byte.
+        rows[10]["data"]["arguments"] += " "
+        rows[14]["data"]["message"]["content"][0]["arguments"] += " "
+        rows[15]["data"]["arguments"] += " "
+        trace = analyze_decisions(map(json.dumps, rows))
+        facts = trace["path_analysis"]["executed_requests"]
+        self.assertEqual([item["result_seq"] for item in facts], [6, 16])
+        self.assertNotEqual(facts[0]["request_ref"], facts[1]["request_ref"])
+        self.assertNotIn(TEST, json.dumps(facts))
+
     def test_modification_then_recheck_is_local_evidence(self):
         report = analyze_decisions(
             (Path(__file__).resolve().parents[1] / "examples/recovery.jsonl")

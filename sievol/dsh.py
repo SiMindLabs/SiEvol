@@ -10,7 +10,7 @@ from pathlib import Path
 from .adapter import TraceAdapter
 from .decision import Decision, Request, StateRef
 from .dsh_tools import classify, failure_signal, match_key, output_resources, readback
-from .evidence import document_id, reject_constant
+from .evidence import digest, document_id, reject_constant
 from .paths import HistoryBoundary
 from .shell import requests_pytest
 from .shell_result import shell_result
@@ -87,6 +87,7 @@ def parse_decision(seq, data, boundaries):
                     valid,
                     classify(name, args),
                     match_key(name, args),
+                    input_key=digest(block["arguments"]) if args is not None else None,
                 )
             )
     interrupted = data.get("interrupted", False)
@@ -120,6 +121,7 @@ def parse_tool(seq, kind, data, pending):
             name == "bash"
             and args is not None
             and requests_pytest(args.get("command")),
+            input_key=digest(data["arguments"]) if args is not None else None,
         )
         pending[turn, step, action.call_id] = action
         return action

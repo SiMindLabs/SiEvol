@@ -17,6 +17,7 @@ class ToolAction:
     arguments_valid: bool
     match: MatchKey | None = None
     test_requested: bool = False
+    input_key: bytes | None = None
 
 
 @dataclass(frozen=True)

@@ -62,7 +62,18 @@ class Metadata(TypedDict):
     policy_ref: str | None
 
 
-class Evidence(TypedDict):
+class RequestRef(TypedDict):
+    input_ref: int | None
+    target_ref: int | None
+    method_ref: int | None
+    shell_command: bool
+
+
+class _RequestEvidence(TypedDict, total=False):
+    request_refs: list[RequestRef]
+
+
+class Evidence(_RequestEvidence):
     declared_tool_indices: list[int | None]
     turn_end_seq: int | None
     turn_end_reason: str | None

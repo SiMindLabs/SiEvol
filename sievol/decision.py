@@ -55,6 +55,8 @@ class Request:
     operation_ref: str | None = None
     passive_query: bool = False
     declared_goal: GoalSnapshot | None = None
+    # Exact input identity, independent of normalized targets and test scopes.
+    input_key: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -178,6 +180,29 @@ def _prior_attempts(
     return attempts
 
 
+def _request_refs(request, turn, groups):
+    """Compare proposals using only this and earlier requests in the turn."""
+
+    def ref(kind, value):
+        return groups.setdefault((turn, kind, value), len(groups))
+
+    intent = request.intent
+    target = method = None
+    if intent.program_key and len(intent.files) == len(intent.parts) == 1:
+        file = intent.files[0]
+        if file.absolute and intent.parts[0].kind in ("inspect", "modify"):
+            target = ref("target", (file.identity, file.access))
+            method = ref("method", (intent.program_key, file.rule))
+    return dict(
+        input_ref=ref("input", (request.name, request.input_key))
+        if request.arguments_valid and request.input_key
+        else None,
+        target_ref=target,
+        method_ref=method,
+        shell_command=bool(request.match and request.match.is_shell),
+    )
+
+
 def project_decisions(events: Iterable[ExecutionEvent]):
     """Match only explicit request IDs in the same turn and step."""
     decisions = []
@@ -223,6 +248,9 @@ def project_decisions(events: Iterable[ExecutionEvent]):
             )
     barriers.sort()
 
+    executed = []
+    groups = {}
+    proposals = {}
     rows: list[Transition] = []
     previous = None
     for decision in decisions:
@@ -261,6 +289,31 @@ def project_decisions(events: Iterable[ExecutionEvent]):
             if result and result.shell:
                 observation["shell"] = result.shell.evidence
             observations.append(observation)
+            if (
+                start
+                and result
+                and request.arguments_valid
+                and start.arguments_valid
+                and request.input_key
+                and request.input_key == start.input_key
+            ):
+                # Use only local equality references. Never serialize input digests.
+                identity = (decision.turn, request.name, request.input_key)
+                executed.append(
+                    dict(
+                        result_seq=result.seq,
+                        request_ref=groups.setdefault(identity, len(groups)),
+                        test_comparable=bool(match and match.test_key is not None),
+                        display_incomplete=bool(
+                            match
+                            and match.is_shell
+                            and (
+                                not result.shell
+                                or result.shell.evidence.get("clipped_hint")
+                            )
+                        ),
+                    )
+                )
         rows.append(
             Transition(
                 seq=decision.seq,
@@ -280,6 +333,10 @@ def project_decisions(events: Iterable[ExecutionEvent]):
                     "policy_ref": decision.policy_ref,
                 },
                 evidence={
+                    "request_refs": [
+                        _request_refs(req, decision.turn, proposals)
+                        for req in decision.requests
+                    ],
                     "declared_tool_indices": [None] * len(actions),
                     "turn_end_seq": None,
                     "turn_end_reason": None,
@@ -312,6 +369,7 @@ def project_decisions(events: Iterable[ExecutionEvent]):
         "transitions": rows,
         "unmatched_execution": unmatched,
         "path_analysis": {
+            "executed_requests": executed,
             "delayed_results": delayed,
             "anomaly_rechecks": anomaly_rechecks(
                 decisions, rows, starts, barriers, delayed
