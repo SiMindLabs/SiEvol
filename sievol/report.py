@@ -9,31 +9,22 @@ from pathlib import Path
 import sysconfig
 
 from .adapter import open_trace, runtime_adapter
-from .analysis import delayed_rechecks, inspection_findings
+from .analysis import delayed_rechecks, inspection_findings, interval_findings
 from .benchmark import verified_sessions
 from .credit import assign_credit
 from .dsh import DSH
 from .dsh_context import analyze_context
 from .trajectory import observation_signals, paired_requests
+from .decision_view import (
+    ACTIONS as ACTIONS,
+    SIGNALS,
+    action_label as _action,
+    decision_view,
+    goal_changes,
+    navigation,
+    view_options,
+)
 
-SIGNALS = {
-    "nonzero_exit": "非零退出",
-    "test_failed": "测试失败",
-    "tool_error": "工具报错",
-    "timeout": "超时线索",
-}
-ACTIONS = {
-    "inspect": "检查",
-    "diagnose": "诊断",
-    "search": "搜索",
-    "explore": "探索",
-    "modify": "修改",
-    "verify": "验证",
-    "execute": "一般执行",
-    "install": "安装",
-    "build": "构建",
-    "unknown": "用途待确认",
-}
 FOLLOWUPS = {
     "retry": "重试",
     "inspection": "检查",
@@ -74,16 +65,6 @@ PATTERNS = {
     "text_match": "写入与回读一致",
     "text_mismatch": "写入与回读不一致",
 }
-
-
-def _action(row):
-    requests = row["action"]["requests"]
-    if not requests:
-        return "未请求工具"
-    if len(requests) > 1:
-        return "并行请求"
-    kinds = requests[0]["semantics"]["action_types"]
-    return "、".join(ACTIONS.get(k, "用途待确认") for k in kinds) or "用途待确认"
 
 
 def _evidence(trace):
@@ -302,6 +283,9 @@ def session_report(trace, *, plugin=False):
             preview.append(f"{seq} {label}")
             prior = row
         lines.extend(["", "## 决策路径", "", " ".join(preview)])
+        lines.extend(
+            ["", navigation(trace, plugin, next(iter(anomalies), next(iter(rows))))]
+        )
     lines.extend(["", "## 优先复核的片段", ""])
     examples = list(_highlights(trace, locations, anomalies, rows))
     if examples:
@@ -429,13 +413,18 @@ def _load_engine():
         raise ImportError("unavailable analysis engine")
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
-    if module.API_VERSION not in (1, 2, 3):
+    if type(module.API_VERSION) is not int or module.API_VERSION not in (1, 2, 3, 4):
+        raise ValueError("incompatible analysis engine")
+    if module.API_VERSION == 4 and not all(
+        callable(getattr(module, key, None))
+        for key in ("review_intervals", "inspect_requests")
+    ):
         raise ValueError("incompatible analysis engine")
     return module
 
 
 def _inspection_report(trace, engine):
-    if engine.API_VERSION not in (2, 3) or not trace["path_analysis"].get(
+    if engine.API_VERSION not in (2, 3, 4) or not trace["path_analysis"].get(
         "anomaly_rechecks"
     ):
         return ""
@@ -452,6 +441,60 @@ def _inspection_report(trace, engine):
     return "\n".join(lines)
 
 
+GAP_LABELS = {
+    "context_unavailable": "缺少上下文回放",
+    "context_boundary": "决策上下文不连续",
+    "overlapping_interval": "请求与返回区间重叠",
+    "incomplete_execution": "区间内缺少完整执行记录",
+    "hidden_anchor": "后续上下文中缺少最初的异常返回",
+    "unverified_return": "无法确认后续决策看到了之前的返回",
+    "missing_execution_proof": "缺少请求执行凭据",
+    "ambiguous_siblings": "同一步中有无法区分的相同请求",
+    "invalid_anchor": "无法定位起始异常",
+    "different_request": "无法确认前后请求相同",
+    "earlier_repeat": "区间内还有更早的相同请求",
+}
+
+
+def _recheck_report(trace, findings):
+    if not findings:
+        return ""
+    rows = trace["transitions"]
+    positions = {row["seq"]: i for i, row in enumerate(rows)}
+    goals = []
+    if trace["path_analysis"].get("goal_progress"):
+        locations = {
+            obs["seq"]: row["seq"]
+            for row in rows
+            for obs in row["observation"]
+            if obs["seq"] is not None
+        }
+        goals = list(goal_changes(trace["path_analysis"], locations))
+    lines = ["", "", "## 延迟复查", ""]
+    for item in findings:
+        first, last = item["decision_seq"], item["recheck_seq"]
+        prefix = f"- 决策 {first} → {last}"
+        start, end = item["evidence"]
+        if item.get("gap"):
+            lines.append(
+                f"{prefix} 的返回 {start} 和 {end} 暂不能核实。{GAP_LABELS[item['gap']]}。"
+            )
+            continue
+        text = f"{prefix} 同参复查。{RECHECK_LABELS[item['outcome']]}。"
+        if item["kind"] == "interval_review":
+            middle = rows[positions[first] + 1 : positions[last]]
+            steps = " → ".join(f"{row['seq']}（{_action(row)}）" for row in middle[:4])
+            if len(middle) > 4:
+                steps += f" …（共 {len(middle)} 步）"
+            text += f"仅比较返回 {start} 和 {end}。中间经过 {steps}。"
+            local = [note for a, b, note in goals if first <= a < b <= last]
+            if local:
+                text += "".join(local[:2]) + "目标标记还需独立验收。"
+        lines.append(text)
+    lines.extend(["", "复查只反映局部观测变化，无法据此确定中间哪一步起了作用。"])
+    return "\n".join(lines)
+
+
 def _single_report(stream, adapter, plugin):
     """Read once. Normalized review does not depend on runtime-specific replay."""
     unavailable = "\n\n增强分析不可用，已显示基础报告。"
@@ -465,13 +508,16 @@ def _single_report(stream, adapter, plugin):
     if engine is None:
         return session_report(adapter.analyze_decisions(stream), plugin=plugin)
     extra = ""
-    normalized = engine.API_VERSION == 3
+    normalized = engine.API_VERSION in (3, 4)
     if adapter.replay is not None and (normalized or adapter is DSH):
         source = list(stream)
         try:
             if normalized:
                 trace = adapter.analyze_context(source, verify_source=True)
-                records = engine.analyze(trace)
+                if engine.API_VERSION == 4:
+                    findings = interval_findings(trace, engine.review_intervals(trace))
+                else:
+                    findings = delayed_rechecks(trace, engine.analyze(trace))
             else:
                 # Legacy DSH-only extensions require the original replay events.
                 with StringIO() as replay:
@@ -484,26 +530,19 @@ def _single_report(stream, adapter, plugin):
                         for e in (json.loads(line) for line in replay if line.strip())
                         if "data" in e
                     }
-                records = engine.analyze(trace, events)
-            findings = delayed_rechecks(trace, records)["findings"]
+                findings = delayed_rechecks(trace, engine.analyze(trace, events))
+            extra = _recheck_report(trace, findings["findings"])
         except Exception:
             # Replay and engine diagnostics may contain raw user data.
             trace = adapter.analyze_decisions(source)
             extra = unavailable
-        else:
-            if findings:
-                lines = ["", "", "## 延迟复查", ""]
-                for item in findings:
-                    lines.append(
-                        f"- 决策 {item['decision_seq']} → {item['recheck_seq']} 同参复查。"
-                        f"{RECHECK_LABELS[item['outcome']]}。"
-                    )
-                lines.extend(
-                    ["", "复查只反映局部观测变化，无法据此确定中间哪一步起了作用。"]
-                )
-                extra = "\n".join(lines)
     else:
         trace = adapter.analyze_decisions(stream)
+        if engine.API_VERSION == 4 and any(
+            c["intervening_outputs"] > 0
+            for c in trace["path_analysis"].get("anomaly_rechecks", [])
+        ):
+            extra = "\n\n缺少上下文回放，仅比较已记录的返回，无法核实中间决策看到了哪些结果。"
     basic = session_report(trace, plugin=plugin)
     try:
         inspection = _inspection_report(trace, engine)
@@ -514,7 +553,15 @@ def _single_report(stream, adapter, plugin):
     return basic + extra + inspection
 
 
-def single_report(stream, *, adapter=DSH, plugin=False):
+def single_report(
+    stream, *, adapter=DSH, plugin=False, path=False, decision=None, page=None
+):
+    if path or decision is not None or page is not None:
+        if path == (decision is not None):
+            raise ValueError("请选择决策路径或单条决策。")
+        return decision_view(
+            adapter.analyze_decisions(stream), decision, page, plugin=plugin
+        )
     report = _single_report(stream, adapter, plugin)
     if not plugin:
         return report
@@ -533,16 +580,27 @@ def main():
         "--snapshot", type=Path, help="paired Terminal-Bench verifier directory"
     )
     parser.add_argument("--runtime", choices=("dsh", "codex"), default="dsh")
+    view_options(parser)
     args = parser.parse_args()
     adapter = runtime_adapter(args.runtime)
     try:
         if args.source.is_dir():
+            if args.path or args.decision is not None or args.page is not None:
+                parser.error("决策查看只支持单条会话。")
             print(batch_report(args.source, args.snapshot, adapter=adapter))
         elif args.snapshot:
             parser.error("--snapshot requires a session directory")
         else:
             with open_trace(args.source) as stream:
-                print(single_report(stream, adapter=adapter))
+                print(
+                    single_report(
+                        stream,
+                        adapter=adapter,
+                        path=args.path,
+                        decision=args.decision,
+                        page=args.page,
+                    )
+                )
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
 

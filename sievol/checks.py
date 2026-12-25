@@ -1,7 +1,7 @@
 """Independent evidence checks. Each consumer chooses which facts it needs."""
 
 from .feedback import summarize_verdicts
-from .trajectory import paired_requests
+from .trajectory import observation_signals, paired_requests
 
 
 def index_reviews(report, document):
@@ -142,6 +142,69 @@ def check_execution(row):
         else:
             seen.update((start, result))
     return reasons
+
+
+def execution_index(report):
+    """Result coordinates must identify a single execution within this trace."""
+    executions = {}
+    for fact in report["path_analysis"].get("executed_requests", []):
+        seq = fact["result_seq"]
+        if type(seq) is not int or seq in executions:
+            raise ValueError("invalid execution reference")
+        executions[seq] = fact
+    return executions
+
+
+def observation_marker(obs, execution=None):
+    """Missing output is not evidence of a clean run. Preserve explicit errors."""
+    if observation_signals(obs):
+        return "anomaly_observed"
+    if (
+        obs["status"] != "no_error_reported"
+        or obs.get("display_incomplete")
+        or (execution is not None and execution.get("display_incomplete") is not False)
+        or obs.get("shell", {}).get("clipped_hint")
+    ):
+        return "unknown"
+    return "no_anomaly_observed"
+
+
+def test_reading(obs):
+    """Accept only unambiguous test summaries consistent with the recorded exit."""
+    shell = obs.get("shell", {})
+    if (
+        obs["status"] != "no_error_reported"
+        or obs.get("display_incomplete")
+        or shell.get("clipped_hint")
+        or shell.get("timeout_hint")
+    ):
+        return None
+    summary = shell.get("test_summary")
+    if summary == "passed" and not observation_signals(obs):
+        return "passed"
+    if summary == "failed" and shell.get("exit_code") != 0:
+        return "failed"
+    return None
+
+
+def recheck_outcome(before, after, first, last):
+    """Classify a verified pair, independently of task completion or attribution."""
+    marker = observation_marker(after["observation"][0], last)
+    if marker != "no_anomaly_observed":
+        return marker
+    if (
+        first.get("display_incomplete") is False
+        and first.get("test_comparable") is True
+        and last.get("test_comparable") is True
+        and all(
+            set(row["action"]["requests"][0]["semantics"]["action_types"]) == {"verify"}
+            for row in (before, after)
+        )
+        and test_reading(before["observation"][0]) == "failed"
+        and test_reading(after["observation"][0]) == "passed"
+    ):
+        return "test_failed_to_passed"
+    return marker
 
 
 def has_consistent_feedback(item):

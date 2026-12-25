@@ -27,6 +27,7 @@ class ShellResult:
     evidence: ShellEvidence
     # Only for comparing displayed results of identical requests within this trace.
     display_key: bytes | None
+    empty: bool = False
 
 
 def _test_summary(lines):
@@ -83,4 +84,4 @@ def shell_result(content, *, test_requested=False):
     key = None
     if text.strip() and not clipped and not timeout and not markers:
         key = hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
-    return ShellResult(evidence, key)
+    return ShellResult(evidence, key, empty=not text.strip())

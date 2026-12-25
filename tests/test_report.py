@@ -71,6 +71,7 @@ class ReportTests(unittest.TestCase):
         for bad in (
             [(6, 16, 21)] * 2,
             [(6, 16, 22)],
+            [(6, 11, 21)],
             [(6, 21, 21)],
             [(6, True, 21)],
             [(6, "private", 21)],
@@ -84,6 +85,21 @@ class ReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             delayed_rechecks(report, [record])
         report["context_replayed"] = True
+        with self.assertRaises(ValueError):
+            delayed_rechecks(report, [record])
+        rows = report["transitions"]
+        for i, row in enumerate(rows):
+            row["state"].update(
+                visibility="replayed",
+                header_seq=0,
+                snapshot_ref="s",
+                tools_ref="t",
+                tool_scope="static",
+                tool_count=1,
+                messages=[dict(role="user", seq=1)]
+                + [dict(role="tool", seq=r["observation"][0]["seq"]) for r in rows[:i]],
+            )
+            row["evidence"]["declared_tool_indices"] = [0]
         output = delayed_rechecks(report, [record])
         self.assertFalse(output["training_eligible"])
         self.assertEqual(
@@ -102,11 +118,32 @@ class ReportTests(unittest.TestCase):
             [record, record],
             [(6, 11, "unknown")],
             [(6, 21, "anomaly_observed")],
+            [(6, 16, "test_failed_to_passed")],
+            [(6, 16, "no_anomaly_observed")],
             [(6, 99, "unknown")],
             [(6, 21, "secret")],
         ):
             with self.assertRaises(ValueError):
                 delayed_rechecks(report, bad)
+        for obj, key, value in [
+            (rows[1]["state"], "messages", [dict(role="user", seq=1)]),
+            (rows[3]["state"], "messages", [dict(role="user", seq=1)]),
+            (rows[2]["state"], "tools_ref", "changed"),
+            (rows[3]["observation"][0]["shell"], "test_summary", "unknown"),
+            (rows[3]["action"]["requests"][0]["semantics"], "action_types", ["modify"]),
+            (report["path_analysis"]["executed_requests"][-1], "request_ref", 999),
+            (
+                report["path_analysis"]["executed_requests"][-1],
+                "display_incomplete",
+                True,
+            ),
+        ]:
+            with self.subTest(key=key):
+                old = obj[key]
+                obj[key] = value
+                with self.assertRaises(ValueError):
+                    delayed_rechecks(report, [record])
+                obj[key] = old
         report["transitions"][1]["next_state"] = None
         with self.assertRaises(ValueError):
             delayed_rechecks(report, [record])
@@ -132,6 +169,32 @@ class ReportTests(unittest.TestCase):
             "/example",
         ):
             self.assertNotIn(token, text)
+
+    def test_decision_details_keep_reverse_returns_attached_to_their_blocks(self):
+        text = single_report(events("decisions"), decision=1, plugin=True)
+        self.assertIn("块 1 · 检查 · 返回 5 · 工具报错", text)
+        self.assertIn("块 2 · 检查 · 返回 4 · 已返回", text)
+        self.assertIn("返回 5 出现异常，未找到同参复查", text)
+        self.assertIn("/sievol path", text)
+        self.assertNotIn("a.txt", text)
+        with self.assertRaisesRegex(ValueError, "未找到决策"):
+            single_report(events("decisions"), decision=4)
+        with self.assertRaises(ValueError):
+            single_report(events("decisions"), page=2)
+
+    def test_decision_view_shows_scope_and_missing_evidence(self):
+        with patch("sievol.report._load_engine") as engine:
+            text = single_report(events("recovery"), decision=14)
+            engine.assert_not_called()
+        self.assertIn("4 → 19 同参复查", text)
+        self.assertIn("返回内容不完整", text)
+        self.assertIn("复测摘要显示通过", text)
+        self.assertNotIn("private", text)
+        self.assertIn(
+            "资源版本发生变化", single_report(events("resources"), decision=13)
+        )
+        self.assertIn("回读", single_report(events("semantics"), decision=18))
+        self.assertIn("没有请求工具", single_report(events("decisions"), decision=8))
 
     def test_repeated_error_and_readback_are_distinct(self):
         text = session_report(analyze_decisions(events("semantics")))

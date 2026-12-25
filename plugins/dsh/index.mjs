@@ -9,7 +9,7 @@ export const inject = ['commands']
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const limit = 64 * 1024 * 1024
-const usage = '/sievol 或 /sievol report  只读复盘当前会话\n/sievol check  预览工具调用候选并检查准入条件\n/sievol review <决策序号>  查看并复核单条候选\n/sievol policy allow <工具名...>  设置本会话的训练工具范围\n/sievol policy  查看范围，policy clear 清除\n/sievol export <决策序号>  导出一条已授权的本地 SFT 样本'
+const usage = '/sievol 或 /sievol report  只读复盘当前会话\n/sievol path [页码]  查看完整决策路径\n/sievol decision <决策序号> [页码]  只读查看请求、返回和复查证据\n/sievol check  预览工具调用候选并检查准入条件\n/sievol review <决策序号>  查看并复核单条候选\n/sievol policy allow <工具名...>  设置本会话的训练工具范围\n/sievol policy  查看范围，policy clear 清除\n/sievol export <决策序号>  导出一条已授权的本地 SFT 样本'
 const failure = (text) => ({ kind: 'error', text })
 
 function analyze(mode, lines, signal, sessionId) {
@@ -39,12 +39,14 @@ async function run({ agent, rawInput, commandId, signal }, lookup) {
   const command = rawInput.trim()
   const input = command === 'report' ? '' : command
   if (input === 'help') return { kind: 'success', text: usage }
+  const inspect = /^(?:path|decision (?:0|[1-9]\d{0,9}))(?: [1-9]\d{0,9})?$/.test(input)
   const review = /^review\s+(?:0|[1-9]\d{0,9})(?:\s+(?:approve|deny|revoke)\s+[0-9a-f]{12})?$/.test(input)
   const exporting = /^export (?:0|[1-9]\d{0,9})$/.test(input)
   const policy = /^policy(?: clear| allow(?: [a-zA-Z0-9_.:-]{1,100}){1,32})?$/.test(input)
-  if (input && input !== 'check' && !review && !exporting && !policy) return failure(usage)
+  if (input && !inspect && input !== 'check' && !review && !exporting && !policy) return failure(usage)
+  const needsCapture = input && !inspect
   const id = agent.session.id
-  if (input && (typeof id !== 'string' || !id)) return failure('无法确认会话身份。')
+  if (needsCapture && (typeof id !== 'string' || !id)) return failure('无法确认会话身份。')
   try {
     signal.throwIfAborted()
     if (policy) return await analyze(input, '', signal, id)
@@ -64,7 +66,7 @@ async function run({ agent, rawInput, commandId, signal }, lookup) {
       }
       if (event.type === 'assistant/message') {
         decisions++
-        if (input) {
+        if (needsCapture) {
           const request = lookup(id, event)
           if (request) captures.push(request)
         }
@@ -79,7 +81,7 @@ async function run({ agent, rawInput, commandId, signal }, lookup) {
     if (!found) return failure('当前会话快照不完整，请重试。')
     if (!decisions && (review || exporting)) return failure('当前会话还没有可复核或导出的模型决策。')
     if (!decisions) return { kind: 'success', text: '当前会话还没有可复盘的模型决策。' }
-    if (input) {
+    if (needsCapture) {
       lines.length = snapshotEnd
       lines.unshift(JSON.stringify(captures) + '\n')
     }
@@ -96,7 +98,7 @@ export function apply(ctx) {
     yield async () => { await Promise.allSettled(active) }
     yield ctx.commands.register({
       name, description: 'SiEvol · 复盘当前会话，检查工具调用样本',
-      input: { hint: '留空复盘，check 检查样本，review 单条复核，policy 设置范围，export 导出，help 查看帮助' },
+      input: { hint: '留空复盘，path 查看路径，decision 查看决策，check 检查样本，review 单条复核，policy 设置范围，export 导出，help 查看帮助' },
       recordInput: false,
       handler(invocation) {
         const operation = run(invocation, lookup)

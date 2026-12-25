@@ -8,6 +8,7 @@ import re
 from sievol.adapter import open_trace
 from sievol.codex import CODEX
 from sievol.report import single_report
+from sievol.decision_view import view_options
 
 
 def current():
@@ -42,13 +43,21 @@ def main():
         type=Path,
         help="One .jsonl or .jsonl.zst file. Defaults to the current thread.",
     )
+    view_options(parser)
     args = parser.parse_args()
     try:
         path = args.rollout or current()
         if not path.is_file() or not path.name.endswith((".jsonl", ".jsonl.zst")):
             raise ValueError("Expected one .jsonl or .jsonl.zst file.")
         with open_trace(path) as stream:
-            report = single_report(stream, adapter=CODEX, plugin=True)
+            report = single_report(
+                stream,
+                adapter=CODEX,
+                plugin=True,
+                path=args.path,
+                decision=args.decision,
+                page=args.page,
+            )
     except (OSError, UnicodeError, EOFError):
         parser.error("Cannot read the selected rollout.")
     except ValueError as exc:

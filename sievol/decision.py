@@ -288,6 +288,17 @@ def project_decisions(events: Iterable[ExecutionEvent]):
             }
             if result and result.shell:
                 observation["shell"] = result.shell.evidence
+            if (
+                match
+                and match.is_shell
+                and (
+                    not result
+                    or not result.shell
+                    or result.shell.empty
+                    or result.shell.evidence.get("clipped_hint")
+                )
+            ):
+                observation["display_incomplete"] = True
             observations.append(observation)
             if (
                 start
@@ -304,14 +315,7 @@ def project_decisions(events: Iterable[ExecutionEvent]):
                         result_seq=result.seq,
                         request_ref=groups.setdefault(identity, len(groups)),
                         test_comparable=bool(match and match.test_key is not None),
-                        display_incomplete=bool(
-                            match
-                            and match.is_shell
-                            and (
-                                not result.shell
-                                or result.shell.evidence.get("clipped_hint")
-                            )
-                        ),
+                        display_incomplete=observation.get("display_incomplete", False),
                     )
                 )
         rows.append(

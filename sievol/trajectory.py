@@ -24,6 +24,7 @@ class State(TypedDict):
 
 
 class _OptionalObservation(TypedDict, total=False):
+    display_incomplete: bool
     shell: ShellEvidence
 
 

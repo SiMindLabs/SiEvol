@@ -88,6 +88,28 @@ python3 -m sievol examples/recovery.jsonl --context
 
 [请求观察器](../plugins/dsh/capture.mjs)在模型调用时计算有序消息和工具定义的摘要。只有同一次尝试完成工具请求并提交模型消息后，才关联会话、决策序号和消息摘要。[样本检查](../sievol/next_tool_call.py)将这些摘要与独立回放的结果比对。核对点位于供应商适配器之前。
 
+## 逐步查看决策
+
+当前源码中的路径和详情共用同一套只读分析。决策序号来自原始记录，可以从 0 开始，也可能不连续。页码从 1 开始，每页最多 20 个决策或 20 个工具请求。
+
+| 操作 | DSH | Codex 的 `sievol:review` 技能 | 离线报告参数 |
+| --- | --- | --- | --- |
+| 查看完整路径 | `/sievol path` | 查看决策路径 | `--path` |
+| 进入下一页 | `/sievol path 2` | 查看决策路径第 2 页 | `--path --page 2` |
+| 查看单步详情 | `/sievol decision 14` | 查看决策 14 | `--decision 14` |
+| 查看该步更多请求 | `/sievol decision 14 2` | 查看决策 14 第 2 页 | `--decision 14 --page 2` |
+
+在仓库根目录试用合成会话。
+
+```sh
+python3 -m sievol.report examples/recovery.jsonl --path
+python3 -m sievol.report examples/recovery.jsonl --decision 14
+```
+
+详情按请求块匹配返回，显示前后各两步和相关复查。第 14 号决策请求了修改，随后第 19 号决策的测试摘要显示通过。第 14 号决策的返回缺少完整内容，仍需核对修改是否生效。时间顺序、资源版本变化、Agent 自报的目标进展都不能单独证明修复贡献。Codex 日志缺少启动记录时会提示这一限制。
+
+路径与详情只读取标准轨迹，不输出原始参数和返回正文，也不调用可选增强扩展。DSH 的 `/sievol review` 仍用于复核训练样本和管理许可。
+
 ## 从测试失败到修复验证
 
 在仓库根目录运行 `python3 -m sievol.report examples/recovery.jsonl`。[合成修复任务](../examples/recovery.jsonl)中的四次决策都调用了 Bash，命令和执行结果揭示了不同的意图。
@@ -98,6 +120,12 @@ python3 -m sievol examples/recovery.jsonl --context
 | 9 | 请求查看文件 | 经核对和授权后，将工具名和参数作为学习目标 |
 | 14 | 修改文件 | 此时已看到文件内容，需单独评价 |
 | 19 | 重新测试，九项通过 | 只用于事后复核，不能放进第 9 号决策的输入 |
+
+核对延迟复查时，先确认原请求与复查请求的工具、参数相同，且中间没有更早的同参请求。上下文回放还须证明原异常在紧接的决策和复查时都可见。中间的查看和修改动作各有独立坐标，不能当成复测。
+
+带有请求级复查扩展的本地构建会在单会话报告中列出两条返回的序号和中间决策。一次决策可以包含多个请求，比较仅限标出的两条返回。若相同请求无法区分、执行记录缺失或上下文不连续，报告会说明原因。区间内的目标变化区分运行时记录和 Agent 自报，均需独立验收。没有上下文回放时只展示已记录的现象。基础版、路径浏览和样本准入不依赖该扩展。
+
+可识别的 Shell 请求缺少完整显示内容时，观测会标记 `display_incomplete`。明确异常仍会保留。没有异常信号时，空白、截断或无法解析的输出记为“未知”。完整返回未触发异常规则，只能说明“未见异常”。要确认“测试由失败转为通过”，还需要两端可比的测试摘要，且没有与之冲突的退出状态。
 
 复测通过能说明测试结果发生了变化，无法单独证明每一步都值得模仿。参见[如何核对第 9 号决策的训练样本](sft-next-tool-call.md#从合成会话构造样本)。
 
@@ -143,14 +171,14 @@ npm install --prefix local/plugin-dev --ignore-scripts --no-audit --no-fund @dee
 python3 tools/check_dsh_plugin.py
 ```
 
-验证范围包括安装包文件清单、隔离安装、跨会话复核、许可撤销、策略否决、重复导出、正常任务和工具报错后的恢复任务。[跨平台工作流](../.github/workflows/dsh-plugin.yml)验证基础包。原生增强包另用 `--engine` 指定匹配的扩展文件，使用 `--fallback` 指定另一个 Python 版本验证降级。
+验证范围包括安装包文件清单、Web 和 TUI 的独立安装、安装版本与文件内容核对、跨会话复核、许可撤销、策略否决、重复导出、正常任务和工具报错后的恢复任务。[跨平台工作流](../.github/workflows/dsh-plugin.yml)验证基础包。原生增强包另用 `--engine` 指定匹配的扩展文件，使用 `--fallback` 指定另一个 Python 版本验证降级。
 
 ### 准备 npm 预览包
 
 在完成上面的依赖安装后运行以下命令。生成器只处理基础版，默认本地包、源码目录和带原生扩展的增强包均标记为私有。
 
 ```sh
-python3 tools/check_dsh_plugin.py --candidate local/release/0.4.0
+python3 tools/check_dsh_plugin.py --candidate local/release/0.5.0
 ```
 
 验证程序对同一个归档执行隔离安装、命令测试和 npm 离线模拟发布，再用 DSH 解析器核对插件索引与安装目标。输出包括安装包、`SHA256SUMS` 和 `index.template.json`。模板的发布时间留空，不能作为正式索引分发。命令不会上传任何文件。

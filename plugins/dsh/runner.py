@@ -135,7 +135,26 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from sievol.report import single_report
 
-    if sys.argv[1] == "report":
+    if sys.argv[1] in ("path", "decision"):
+        from sievol.decision_view import ViewError
+
+        path = sys.argv[1] == "path"
+        args = sys.argv[2:]
+        decision = None if path else int(args.pop(0))
+        try:
+            print(
+                single_report(
+                    sys.stdin,
+                    plugin=True,
+                    path=path,
+                    decision=decision,
+                    page=int(args[0]) if args else None,
+                )
+            )
+        except ViewError as exc:
+            print(exc)
+            sys.exit(65)
+    elif sys.argv[1] == "report":
         import json
         import sysconfig
 

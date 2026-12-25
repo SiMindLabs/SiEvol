@@ -48,6 +48,24 @@ def completion(key, code):
 
 
 class CodexTests(unittest.TestCase):
+    def test_path_pages_use_event_numbers_including_zero(self):
+        lines = [line for i in range(41) for line in (call(str(i)), result(str(i)))]
+        pages = [
+            single_report(lines, adapter=CODEX, path=True, page=p) for p in (1, 2, 3)
+        ]
+        numbers = [
+            int(line.split()[1])
+            for text in pages
+            for line in text.splitlines()
+            if line.startswith("- ")
+        ]
+        self.assertEqual(numbers, list(range(0, 82, 2)))
+        self.assertIn("--path --page 3", pages[1])
+        self.assertIn(
+            "--path --page 2", single_report(lines, adapter=CODEX, decision=40)
+        )
+        self.assertNotIn("private", "".join(pages))
+
     def test_proposal_identity_precedes_execution(self):
         lines = [
             call(cmd="head /tmp/private.txt"),
@@ -407,6 +425,12 @@ class DelayedFeedbackTests(unittest.TestCase):
         self.assertEqual(case["reported_cause"], "unknown")
         self.assertEqual(case["followup_result_seqs"], [])
         self.assertIn("0 发起 → 4 查询", session_report(trace))
+        from sievol.decision_view import decision_view
+
+        detail = decision_view(trace, 0, None)
+        self.assertIn("决策 4 查询到最终返回", detail)
+        self.assertIn("非零退出", detail)
+        self.assertNotIn("987654", detail)
         self.assertNotIn("987654", json.dumps(trace))
         self.assertEqual(assign_credit(trace, [])["windows"], [])
         self.assertEqual(evaluate(trace)["process"], [])
@@ -474,6 +498,11 @@ class GoalProgressTests(unittest.TestCase):
         self.assertEqual(trace["task_outcome"], "unknown")
         self.assertNotIn("private", json.dumps(trace))
         self.assertIn("Agent 自报", session_report(trace))
+        from sievol.decision_view import decision_view
+
+        detail = decision_view(trace, 6, None)
+        self.assertIn("新增完成 1 项，重新打开 1 项", detail)
+        self.assertNotIn("private", detail)
         self.assertFalse(
             any(
                 r["reward"] or r["state"]["training_eligible"]

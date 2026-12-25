@@ -15,7 +15,80 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check(host, engine=None, fallback=None, candidate=None, registry_file=None):
+def verify_archive(archive, engine=None, candidate=False):
+    """Check the final file list and package restrictions before installation."""
+    with tarfile.open(archive) as bundle:
+        manifest = json.load(bundle.extractfile("package/package.json"))
+        expected = {
+            "package/" + name
+            for name in (
+                "index.mjs",
+                "capture.mjs",
+                "runner.py",
+                "reviews.py",
+                "cordis.patch.yml",
+            )
+        }
+        expected.update(
+            {
+                "package/package.json",
+                "package/README.md",
+                "package/LICENSE",
+                "package/icon.svg",
+                "package/locale/en.json",
+                "package/locale/zh.json",
+                "package/tools/dsh-context.mjs",
+            }
+        )
+        expected.update(
+            "package/sievol/" + name
+            for name in (ROOT / "plugins/dsh/modules.txt")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        )
+        if candidate:
+            if manifest.get("private") is not None or manifest.get("publishConfig") != {
+                "access": "public",
+                "tag": "preview",
+                "registry": "https://registry.npmjs.org/",
+            }:
+                raise ValueError("invalid npm preview settings")
+        elif manifest.get("private") is not True:
+            raise ValueError("non-release packages must be private")
+        if engine:
+            expected.add("package/sievol/" + engine.name)
+            if (
+                manifest.get("os") != [sys.platform]
+                or manifest.get("sievolEngine") != engine.name
+                or bundle.extractfile("package/sievol/" + engine.name).read()
+                != engine.read_bytes()
+            ):
+                raise ValueError("missing native package restrictions")
+        elif {"os", "cpu", "sievolEngine"} & manifest.keys():
+            raise ValueError("unexpected platform restriction in basic package")
+        if sorted(bundle.getnames()) != sorted(expected) or not all(
+            f.isfile() for f in bundle
+        ):
+            raise ValueError("unexpected plugin archive members")
+        if manifest.get("license") != (None if engine else "Apache-2.0"):
+            raise ValueError("incorrect package license")
+        if (
+            bundle.extractfile("package/LICENSE").read()
+            != (ROOT / "LICENSE").read_bytes()
+        ):
+            raise ValueError("packaged license differs from repository")
+    return manifest, expected
+
+
+def check(
+    host,
+    engine=None,
+    fallback=None,
+    candidate=None,
+    registry_file=None,
+    *,
+    archive=None,
+):
     cli = host.resolve() / "node_modules/@deepseek-ai/dsh/lib/bin.js"
     with tempfile.TemporaryDirectory(prefix="SiEvol install ") as tmp:
         temp = Path(tmp)
@@ -33,83 +106,34 @@ def check(host, engine=None, fallback=None, candidate=None, registry_file=None):
                 stdout=subprocess.PIPE if capture else None,
             ).stdout
 
-        run(
-            sys.executable,
-            "plugins/dsh/pack.py",
-            "--output",
-            tmp,
-            *(["--engine", engine.resolve()] if engine else []),
-            *(["--candidate"] if candidate else []),
-        )
-        (archive,) = temp.glob("*.tgz")
-        with tarfile.open(archive) as bundle:
-            manifest = json.load(bundle.extractfile("package/package.json"))
-            expected = {
-                "package/" + name
-                for name in (
-                    "index.mjs",
-                    "capture.mjs",
-                    "runner.py",
-                    "reviews.py",
-                    "cordis.patch.yml",
-                )
-            }
-            expected.update(
-                {
-                    "package/package.json",
-                    "package/README.md",
-                    "package/LICENSE",
-                    "package/icon.svg",
-                    "package/locale/en.json",
-                    "package/locale/zh.json",
-                    "package/tools/dsh-context.mjs",
-                }
+        if archive is None:
+            run(
+                sys.executable,
+                "plugins/dsh/pack.py",
+                "--output",
+                tmp,
+                *(["--engine", engine.resolve()] if engine else []),
+                *(["--candidate"] if candidate else []),
             )
-            expected.update(
-                "package/sievol/" + name
-                for name in (ROOT / "plugins/dsh/modules.txt")
-                .read_text(encoding="utf-8")
-                .splitlines()
-            )
-            if candidate:
-                if manifest.get("private") is not None or manifest.get(
-                    "publishConfig"
-                ) != {
-                    "access": "public",
-                    "tag": "preview",
-                    "registry": "https://registry.npmjs.org/",
-                }:
-                    raise ValueError("invalid npm preview settings")
-            elif manifest.get("private") is not True:
-                raise ValueError("non-release packages must be private")
-            if engine:
-                expected.add("package/sievol/" + engine.name)
-                if (
-                    manifest.get("os") != [sys.platform]
-                    or manifest.get("sievolEngine") != engine.name
-                ):
-                    raise ValueError("missing native package restrictions")
-            elif {"os", "cpu", "sievolEngine"} & manifest.keys():
-                raise ValueError("unexpected platform restriction in basic package")
-            if sorted(bundle.getnames()) != sorted(expected) or not all(
-                f.isfile() for f in bundle
-            ):
-                raise ValueError("unexpected plugin archive members")
-            if manifest.get("license") != (None if engine else "Apache-2.0"):
-                raise ValueError("incorrect package license")
-            if (
-                bundle.extractfile("package/LICENSE").read()
-                != (ROOT / "LICENSE").read_bytes()
-            ):
-                raise ValueError("packaged license differs from repository")
-        run("node", cli, "plugin", "--profile", "web", "add", archive)
-        installed = temp / "profiles/web/node_modules/@simindlabs/sievol"
-        if (installed / "index.mjs").read_bytes() != (
-            ROOT / "plugins/dsh/index.mjs"
-        ).read_bytes():
-            raise ValueError("stale plugin installation")
-        test = ("node", "tests/dsh-plugin.mjs", host.resolve(), installed)
-        run(*test, *(["--enhanced"] if engine else []))
+            (archive,) = temp.glob("*.tgz")
+        else:
+            if candidate or registry_file:
+                raise ValueError("cannot use an existing archive for a public preview")
+            archive = archive.resolve()
+        manifest, expected = verify_archive(archive, engine, candidate)
+        for profile in ("tui", "web"):
+            run("node", cli, "plugin", "--profile", profile, "add", archive)
+            installed = temp / "profiles" / profile / "node_modules/@simindlabs/sievol"
+            package = json.loads((installed / "package.json").read_bytes())
+            if package["version"] != manifest["version"]:
+                raise ValueError(f"stale {profile} plugin version")
+            with tarfile.open(archive) as bundle:
+                for name in expected - {"package/package.json"}:
+                    path = installed / name.removeprefix("package/")
+                    if path.read_bytes() != bundle.extractfile(name).read():
+                        raise ValueError(f"stale {profile} plugin file: {name}")
+            test = ("node", "tests/dsh-plugin.mjs", host.resolve(), installed)
+            run(*test, *(["--enhanced"] if engine else []))
         env["SIEVOL_PLUGIN_ENTRY"] = str(installed / "index.mjs")
         for flags in ((), ("--error-case",)):
             run("node", "tests/dsh-live/offline.mjs", "--plugin-test", *flags)

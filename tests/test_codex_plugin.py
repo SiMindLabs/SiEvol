@@ -51,13 +51,18 @@ class CodexPluginTests(unittest.TestCase):
             CODEX_THREAD_ID=self.thread if thread is None else thread,
         )
         return subprocess.run(
-            [sys.executable, "-I", self.program, *args],
+            [sys.executable, "-I", "-X", "utf8", self.program, *args],
             cwd=self.home,
             env=env,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             timeout=15,
         )
+
+    def test_plugin_versions_match(self):
+        codex = json.loads((self.plugin / ".codex-plugin/plugin.json").read_bytes())
+        dsh = json.loads((ROOT / "plugins/dsh/package.json").read_bytes())
+        self.assertEqual(codex["version"], dsh["version"])
 
     def test_git_marketplace_matches_public_sources(self):
         catalog = json.loads((ROOT / CATALOG).read_text(encoding="utf-8"))
@@ -102,6 +107,9 @@ class CodexPluginTests(unittest.TestCase):
                     for n in archive.namelist()
                 )
             )
+        instructions = self.program.with_name("SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("python3 -I -X utf8 ", instructions)
+        self.assertIn("On Windows, use `python`", instructions)
         result = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("已匹配 1 条返回", result.stdout)
@@ -147,12 +155,14 @@ class CodexPluginTests(unittest.TestCase):
             self.assertCountEqual(package.namelist(), expected)
             package.extractall(extracted)
         skill = extracted / "skills/review"
-        self.assertIn("python3 -I -B", (skill / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn(
+            "python3 -I -B -X utf8", (skill / "SKILL.md").read_text(encoding="utf-8")
+        )
         reference = self.invoke()
         result = subprocess.run(
-            [sys.executable, "-I", "-B", skill / "scripts", self.session],
+            [sys.executable, "-I", "-B", "-X", "utf8", skill / "scripts", self.session],
             cwd=self.home,
-            text=True,
+            encoding="utf-8",
             capture_output=True,
             timeout=15,
         )
@@ -160,6 +170,24 @@ class CodexPluginTests(unittest.TestCase):
         self.assertEqual(result.stdout, reference.stdout)
         self.assertNotIn("private", result.stdout)
         self.assertFalse(list(extracted.rglob("*.pyc")))
+
+    def test_read_only_path_and_detail(self):
+        text = self.invoke("--path").stdout
+        self.assertIn("查看决策 0", text)
+        result = self.invoke("--decision", "0", "--", self.session)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("缺少启动记录", result.stdout)
+        self.assertNotIn("private", result.stdout)
+        self.assertNotIn("/sievol", result.stdout)
+        for args in [
+            ("--decision", "1"),
+            ("--page", "2"),
+            ("--path", "--page", "0"),
+            ("--decision", "0", "--path"),
+        ]:
+            result = self.invoke(*args)
+            self.assertEqual(result.returncode, 2)
+            self.assertNotIn("Traceback", result.stderr)
 
     def test_help_does_not_need_a_session(self):
         result = self.invoke("--help", thread="")

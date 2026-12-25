@@ -54,6 +54,8 @@ All four calls use Bash. The report distinguishes their roles and highlights the
 
 The report is in Chinese. For structured JSON, run `python3 -m sievol examples/recovery.jsonl --decisions`.
 
+SiEvol 0.5.0 adds [decision navigation](docs/trajectory.md#逐步查看决策). In DSH, use `/sievol path` to list decisions and `/sievol decision 14` to inspect one. With the Codex `sievol:review` skill, ask for the decision path or the details of decision 14. Replace 14 with an event number from the report.
+
 ### Install the DSH plugin
 
 Install from [npm](https://www.npmjs.com/package/@simindlabs/sievol) into DSH Web. For the terminal profile, replace `web` with `tui`.

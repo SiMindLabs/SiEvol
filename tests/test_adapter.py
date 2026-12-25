@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 from sievol.adapter import TraceAdapter
 from sievol.decision import Decision, Request, StateRef
-from sievol.report import session_report, single_report
+from sievol.report import _recheck_report, session_report, single_report
+from sievol.analysis import interval_findings
 from sievol.shell import bash_intent, bash_match
 from sievol.shell_result import ShellResult
 from sievol.trace import ToolAction, ToolObservation
@@ -84,12 +85,79 @@ class AdapterTests(unittest.TestCase):
             engine.return_value.analyze.assert_not_called()
             engine.return_value.inspect_requests.assert_not_called()
 
-    def test_normalized_review_passes_only_the_replayed_trajectory(self):
+    @staticmethod
+    def _review_adapter():
         def replay(text, **options):
-            self.assertTrue(options["verify_source"])
-            return [dict(snapshot(), before_seq=4 * i + 1) for i in range(3)]
+            assert options["verify_source"]
+            return [
+                dict(
+                    snapshot(),
+                    before_seq=4 * i + 1,
+                    header_seq=0,
+                    tools_ref="demo",
+                    tool_count=1,
+                    tool_scope="static",
+                    declared_tool_indices=[0],
+                    messages=[dict(seq=0, role="user")]
+                    + [dict(seq=4 * j + 3, role="tool") for j in range(i)],
+                )
+                for i in range(3)
+            ]
 
-        adapter = TraceAdapter("demo", decode, replay=replay)
+        return TraceAdapter("demo", decode, replay=replay)
+
+    def test_interval_goals_keep_source_and_window(self):
+        lines = ["pytest -q|failed", "cat private_path|unknown", "pytest -q|passed"]
+        trace = self._review_adapter().analyze_context(lines, verify_source=True)
+        trace["path_analysis"]["goal_progress"] = [
+            dict(source="runtime", from_seq=3, to_seq=7, newly_completed=1, reopened=0),
+            dict(source="agent", from_seq=5, to_seq=9, newly_completed=0, reopened=2),
+            dict(source="agent", from_seq=1, to_seq=13, newly_completed=3, reopened=0),
+        ]
+        items = interval_findings(trace, [(3, 11, None)])["findings"]
+        text = _recheck_report(trace, items)
+        self.assertIn("决策 1 → 5，运行时记录的目标标记新增完成 1 项", text)
+        self.assertIn(
+            "决策 5 → 9，Agent 自报的目标标记新增完成 0 项，重新打开 2 项", text
+        )
+        self.assertNotIn("新增完成 3 项", text)
+        self.assertIn("独立验收", text)
+
+    def test_interval_review_checks_the_pair_and_never_echoes_diagnostics(self):
+        lines = ["pytest -q|failed", "cat private_path|unknown", "pytest -q|passed"]
+        adapter = self._review_adapter()
+        with patch("sievol.report._load_engine") as load:
+            engine = load.return_value
+            engine.API_VERSION = 4
+            engine.inspect_requests.return_value = []
+            engine.review_intervals.return_value = [(3, 11, None)]
+            text = single_report(iter(lines), adapter=adapter)
+            self.assertIn("1 → 9 同参复查。测试摘要由失败转为通过", text)
+            self.assertIn("仅比较返回 3 和 11。中间经过 5（检查）", text)
+            self.assertNotIn("private_path", text)
+            engine.analyze.assert_not_called()
+            engine.review_intervals.return_value = [(3, 11, "ambiguous_siblings")]
+            text = single_report(iter(lines), adapter=adapter)
+            self.assertIn("返回 3 和 11 暂不能核实。同一步中有无法区分的相同请求", text)
+            self.assertNotIn("测试摘要由失败转为通过", text)
+            for invalid in (
+                [],
+                [(3, 11, "private")],
+                [(3, 7, None)],
+                [(3, 11, None)] * 2,
+                [(True, 11, None)],
+            ):
+                engine.review_intervals.return_value = invalid
+                text = single_report(iter(lines), adapter=adapter)
+                self.assertIn("增强分析不可用", text)
+                self.assertNotIn("private", text)
+            engine.review_intervals.reset_mock()
+            text = single_report(iter(lines), adapter=TraceAdapter("demo", decode))
+            engine.review_intervals.assert_not_called()
+            self.assertIn("缺少上下文回放", text)
+
+    def test_normalized_review_passes_only_the_replayed_trajectory(self):
+        adapter = self._review_adapter()
         lines = ["pytest -q|failed", "cat private_path|unknown", "pytest -q|passed"]
         with patch("sievol.report._load_engine") as load:
             engine = load.return_value

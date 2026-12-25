@@ -6,6 +6,13 @@ from dataclasses import dataclass
 import re
 from types import MappingProxyType
 
+from .checks import (
+    check_context,
+    check_declared_tools,
+    check_execution,
+    execution_index,
+    recheck_outcome,
+)
 from .trajectory import SCHEMA, Trajectory, observation_signals, paired_requests
 
 
@@ -129,12 +136,58 @@ def _review_document(report, findings):
     )
 
 
+def _verify_repeat(rows, executions, left, right):
+    """Recheck the submitted coordinates against the original trajectory."""
+    anchor = rows[left]
+    start = anchor["observation"][0]["seq"]
+    key = None
+    for i in range(left, right + 1):
+        row = rows[i]
+        if (
+            len(row["action"]["requests"]) != 1
+            or row["quality"]["interrupted"]
+            or not row["quality"]["execution_complete"]
+            or check_execution(row)
+            or check_declared_tools(row)
+            or row["state"]["tools_ref"] != anchor["state"]["tools_ref"]
+        ):
+            raise ValueError("unverified recheck interval")
+        seq = row["observation"][0]["seq"]
+        fact = executions.get(seq)
+        if (
+            not fact
+            or type(fact.get("request_ref")) is not int
+            or fact["request_ref"] < 0
+        ):
+            raise ValueError("missing execution evidence")
+        if i < right and seq >= rows[i + 1]["seq"]:
+            raise ValueError("overlapping execution")
+        if i in (left + 1, right) and (
+            check_context(row)
+            or not any(
+                m["role"] == "tool" and m["seq"] == start
+                for m in row["state"]["messages"]
+            )
+        ):
+            raise ValueError("original result not visible")
+        current = (row["action"]["requests"][0]["name"], fact["request_ref"])
+        if i == left:
+            key = current
+        elif i < right and current == key:
+            raise ValueError("earlier identical request")
+        elif i == right and current != key:
+            raise ValueError("different request")
+    return recheck_outcome(anchor, rows[right], executions[start], executions[seq])
+
+
 def delayed_rechecks(report: Trajectory, records) -> dict:
     """Bind two observations without attributing the change to an intervening action."""
     if not report["context_replayed"]:
         raise ValueError("replayed context required")
     results = _results(report)
-    positions = {row["seq"]: i for i, row in enumerate(report["transitions"])}
+    rows = report["transitions"]
+    positions = {row["seq"]: i for i, row in enumerate(rows)}
+    executions = execution_index(report)
     seen = set()
     findings = []
     for start, end, outcome in records:
@@ -150,8 +203,14 @@ def delayed_rechecks(report: Trajectory, records) -> dict:
         before, after = results[start], results[end]
         if (
             not before.signals
-            or (outcome == "anomaly_observed") != bool(after.signals)
             or positions[after.decision_seq] <= positions[before.decision_seq] + 1
+            or outcome
+            != _verify_repeat(
+                rows,
+                executions,
+                positions[before.decision_seq],
+                positions[after.decision_seq],
+            )
         ):
             raise ValueError("invalid delayed recheck")
         seen.add(start)
@@ -164,6 +223,96 @@ def delayed_rechecks(report: Trajectory, records) -> dict:
                 outcome=outcome,
             )
         )
+    return _review_document(report, findings)
+
+
+INTERVAL_GAPS = frozenset(
+    (
+        "context_unavailable",
+        "context_boundary",
+        "overlapping_interval",
+        "incomplete_execution",
+        "hidden_anchor",
+        "unverified_return",
+        "missing_execution_proof",
+        "ambiguous_siblings",
+        "invalid_anchor",
+        "different_request",
+        "earlier_repeat",
+    )
+)
+
+
+def _selected_request(row, seq, executions):
+    """Bind by result coordinate even when sibling requests finish out of order."""
+    [(request, observation)] = [
+        (req, obs) for req, obs in paired_requests(row) if obs["seq"] == seq
+    ]
+    ref = executions[seq].get("request_ref")
+    if type(ref) is not int or ref < 0:
+        raise ValueError("missing request reference")
+    return (request["name"], ref), dict(
+        action=dict(requests=[request]), observation=[observation]
+    )
+
+
+def interval_findings(report: Trajectory, records) -> dict:
+    """Accept only known delayed pairs. Determine the outcome from local evidence."""
+    candidates = [
+        c
+        for c in report["path_analysis"].get("anomaly_rechecks", [])
+        if c["intervening_outputs"] > 0
+    ]
+    rows = report["transitions"]
+    positions = {row["seq"]: i for i, row in enumerate(rows)}
+    results = _results(report)
+    executions = execution_index(report)
+    seen = set()
+    findings = []
+    for check, (start, end, gap) in zip(candidates, records, strict=True):
+        if (
+            type(start) is not int
+            or type(end) is not int
+            or start in seen
+            or (start, end) != (check["from_result_seq"], check["to_result_seq"])
+            or (gap is not None and (type(gap) is not str or gap not in INTERVAL_GAPS))
+        ):
+            raise ValueError("invalid review coordinates or gap")
+        seen.add(start)
+        first, last = check["from_decision_seq"], check["to_decision_seq"]
+        left, right = positions[first], positions[last]
+        item = dict(
+            kind="interval_review",
+            decision_seq=first,
+            recheck_seq=last,
+            evidence=[start, end],
+            gap=gap,
+            outcome=None,
+        )
+        if gap is None:
+            if (
+                not report["context_replayed"]
+                or not _valid(Candidate(start, "recheck", (start, end)), results)
+                or not results[start].signals
+                or right - left - 1 != check["intervening_outputs"]
+                or any(
+                    check_context(row) or check_execution(row)
+                    for row in rows[left : right + 1]
+                )
+                or not any(
+                    m["role"] == "tool" and m["seq"] == start
+                    for m in rows[right]["state"]["messages"]
+                )
+            ):
+                raise ValueError("unverified review interval")
+            a, before = _selected_request(rows[left], start, executions)
+            b, after = _selected_request(rows[right], end, executions)
+            if a != b:
+                raise ValueError("different request")
+            item["outcome"] = recheck_outcome(
+                before, after, executions[start], executions[end]
+            )
+        findings.append(item)
     return _review_document(report, findings)
 
 
@@ -181,6 +330,7 @@ def inspection_findings(report: Trajectory, records) -> dict:
         if not row["quality"]["interrupted"]
         for req, obs in paired_requests(row)
         if obs["status"] in ("no_error_reported", "result_only")
+        and req["semantics"]["action_types"] == ["modify"]
         and not observation_signals(obs)
     }
     findings = []

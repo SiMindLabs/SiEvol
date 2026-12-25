@@ -8,6 +8,7 @@ candidates.py
 checks.py
 credit.py
 decision.py
+decision_view.py
 dsh.py
 dsh_context.py
 dsh_tool_calls.py

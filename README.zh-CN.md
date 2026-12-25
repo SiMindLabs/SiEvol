@@ -54,6 +54,8 @@ python3 -m sievol.report examples/recovery.jsonl
 
 运行 `python3 -m sievol examples/recovery.jsonl --decisions` 可查看结构化 JSON。
 
+SiEvol 0.5.0 支持[逐步查看决策](docs/trajectory.md#逐步查看决策)。在 DSH 输入 `/sievol path` 查看路径，输入 `/sievol decision 14` 查看第 14 号决策。使用 Codex 的 `sievol:review` 技能时，可以说“查看决策路径”或“查看决策 14”。请用报告中的实际序号替换 14。
+
 ### 安装 DSH 插件
 
 从 [npm](https://www.npmjs.com/package/@simindlabs/sievol) 安装到 DSH Web。终端版将 `web` 换为 `tui`。
