@@ -22,6 +22,7 @@ from .decision_view import (
     decision_view,
     goal_changes,
     navigation,
+    recheck_signals,
     view_options,
 )
 
@@ -103,34 +104,42 @@ def _evidence(trace):
     return counts, locations, anomalies, rows
 
 
-def _highlights(trace, locations, anomalies, rows):
+def _comparison(check):
+    text = recheck_signals(check)
+    if not check["new_signals"] and all(
+        value == "unknown" for value in check["signal_changes"].values()
+    ):
+        text += "，是否为重试待核对"
+    return text
+
+
+def _highlights(trace, locations, anomalies, rows, reviews):
     """Show observed rechecks and repeats first. Do not turn them into labels."""
     covered = set()
     repeated = set()
     paths = trace["path_analysis"]
+    for (start, _), text in reviews.items():
+        covered.add(locations[start])
+        yield text
     windows = assign_credit(trace, [])["windows"]
     detailed = {
-        w["anchor"]["result_seq"]
+        (w["anchor"]["result_seq"], w["steps"][-1]["result_seq"])
         for w in windows
         if w["pattern"] in ("recheck_passed", "recheck_failed")
     }
+    gaps = {}
     for item in paths.get("anomaly_rechecks", []):
-        if item["from_result_seq"] in detailed:
+        pair = item["from_result_seq"], item["to_result_seq"]
+        if pair in reviews:
             continue
-        change = item["signal_changes"]
-        if (
-            all(status == "unknown" for status in change.values())
-            and not item["new_signals"]
-        ):
+        if pair in detailed:
+            gaps[pair] = recheck_signals(item, gaps_only=True)
             continue
         start, end = item["from_decision_seq"], item["to_decision_seq"]
         covered.add(locations[item["from_result_seq"]])
-        labels = {"repeated": "再次出现", "cleared": "未再出现", "unknown": "无法核实"}
-        details = [SIGNALS[s] + labels[v] for s, v in change.items()]
-        details.extend("新增" + SIGNALS[s] for s in item["new_signals"])
         gap = item["intervening_outputs"]
         interval = f"（中间有 {gap} 次输出）" if gap else ""
-        yield f"{start} → {end} 相同请求{interval}，{'，'.join(details)}。"
+        yield f"{start} → {end} 相同请求{interval}，{_comparison(item)}。"
     for link in paths.get("delayed_results", []):
         end = locations[link["terminal_result_seq"]]
         if end in anomalies and end not in covered:
@@ -139,6 +148,8 @@ def _highlights(trace, locations, anomalies, rows):
             yield f"{start} 发起 → {end} 查询时返回异常。仅凭返回位置无法判断责任。"
     checked = {w["steps"][-1]["result_seq"] for w in windows}
     for link in trace["path_analysis"]["candidate_links"]:
+        if (link["from_result_seq"], link["to_result_seq"]) in reviews:
+            continue
         a, b = locations[link["from_result_seq"]], locations[link["to_result_seq"]]
         if link.get("no_progress_candidate") == "same_error":
             repeated.add(link["from_result_seq"])
@@ -152,6 +163,9 @@ def _highlights(trace, locations, anomalies, rows):
         key=lambda w: w["pattern"] in ("other_followup", "modification", "unverified"),
     ):
         seq = window["anchor"]["decision_seq"]
+        pair = window["anchor"]["result_seq"], window["steps"][-1]["result_seq"]
+        if pair in reviews:
+            continue
         if (
             window["anchor"]["result_seq"] in repeated
             and window["pattern"] == "attempt_failed"
@@ -162,6 +176,8 @@ def _highlights(trace, locations, anomalies, rows):
         for item in window["steps"]:
             steps.append(f"{item['decision_seq']} {FOLLOWUPS[item['kind']]}")
         note = OUTCOMES[window["pattern"]]
+        if gaps.get(pair):
+            note += "，" + gaps[pair]
         if window.get("test_match") == "display_only":
             note += "，复测命令仅展示形式匹配"
         yield " → ".join(steps) + "。" + note + "。"
@@ -214,6 +230,10 @@ def _overview(c, source):
 
 
 def session_report(trace, *, plugin=False):
+    return _session_report(trace, plugin, {})
+
+
+def _session_report(trace, plugin, reviews):
     counts, locations, anomalies, rows = _evidence(trace)
     if plugin and not rows and not counts["unmatched"]:
         return "当前会话还没有可复盘的模型决策。"
@@ -224,7 +244,7 @@ def session_report(trace, *, plugin=False):
         lines.extend(
             [
                 "",
-                f"发现 {len(rechecks):,} 组异常后的相同请求。仅比较返回信号，无法据此确认哪一步修复了问题。",
+                f"发现 {len(rechecks):,} 组异常后的相同请求。前后返回的变化无法单独证明哪一步修复了问题。",
             ]
         )
     states = Counter(link["state"] for link in paths.get("state_changes", []))
@@ -287,11 +307,12 @@ def session_report(trace, *, plugin=False):
             ["", navigation(trace, plugin, next(iter(anomalies), next(iter(rows))))]
         )
     lines.extend(["", "## 优先复核的片段", ""])
-    examples = list(_highlights(trace, locations, anomalies, rows))
+    examples = list(_highlights(trace, locations, anomalies, rows, reviews))
+    limit = max(5, len(reviews))
     if examples:
-        lines.extend("- " + text for text in examples[:5])
-        if len(examples) > 5:
-            more = f"\n还有 {len(examples) - 5} 个片段。"
+        lines.extend("- " + text for text in examples[:limit])
+        if len(examples) > limit:
+            more = f"\n还有 {len(examples) - limit} 个片段。"
             if not plugin:
                 more += f"用 `python3 -m sievol 文件路径{runtime} --decisions` 查看完整轨迹。"
             lines.append(more)
@@ -413,32 +434,28 @@ def _load_engine():
         raise ImportError("unavailable analysis engine")
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
-    if type(module.API_VERSION) is not int or module.API_VERSION not in (1, 2, 3, 4):
+    if type(module.API_VERSION) is not int or module.API_VERSION not in (1, 2, 3, 4, 5):
         raise ValueError("incompatible analysis engine")
-    if module.API_VERSION == 4 and not all(
+    if module.API_VERSION >= 4 and not all(
         callable(getattr(module, key, None))
         for key in ("review_intervals", "inspect_requests")
+    ):
+        raise ValueError("incompatible analysis engine")
+    if module.API_VERSION == 5 and not callable(
+        getattr(module, "review_changes", None)
     ):
         raise ValueError("incompatible analysis engine")
     return module
 
 
-def _inspection_report(trace, engine):
-    if engine.API_VERSION not in (2, 3, 4) or not trace["path_analysis"].get(
-        "anomaly_rechecks"
-    ):
-        return ""
-    findings = inspection_findings(trace, engine.inspect_requests(trace))["findings"]
-    if not findings:
-        return ""
-    lines = ["", "", "## 建议复核的中间请求", ""]
-    for item in findings[:5]:
-        lines.append(
-            f"- 决策 {item['from_decision_seq']} → {item['decision_seq']} → {item['to_decision_seq']}。"
-            f"核对中间请求（块 {item['block']}）是否影响了复查结果。"
-        )
-    lines.extend(["", "这些位置仅供复核，不能据此确定修复贡献或训练资格。"])
-    return "\n".join(lines)
+CHANGE_LABELS = {
+    "mixed_signals": "异常信号有变化，仍有异常需要核实",
+    "parallel_requests": "存在并行请求或同一步的多个请求，无法分清各自的作用",
+    "uncertain_execution": "中间请求报错或缺少完整执行证据",
+    "multiple_changes": "中间有多次修改，无法单独判断哪次起了作用",
+    "other_possible_effect": "还有其他操作可能改变了状态，无法单独判断一次修改的作用",
+    "no_isolated_change": "未定位到可单独复核的修改请求",
+}
 
 
 GAP_LABELS = {
@@ -456,43 +473,84 @@ GAP_LABELS = {
 }
 
 
-def _recheck_report(trace, findings):
-    if not findings:
-        return ""
+def _review_lines(trace, findings, inspections):
+    """Join validated evidence by both returns, never by decision or wording."""
+    if not findings and not inspections:
+        return {}
     rows = trace["transitions"]
     positions = {row["seq"]: i for i, row in enumerate(rows)}
+    paths = trace["path_analysis"]
+    checks = {
+        (c["from_result_seq"], c["to_result_seq"]): c
+        for c in paths.get("anomaly_rechecks", [])
+    }
     goals = []
-    if trace["path_analysis"].get("goal_progress"):
+    if paths.get("goal_progress"):
         locations = {
             obs["seq"]: row["seq"]
             for row in rows
             for obs in row["observation"]
             if obs["seq"] is not None
         }
-        goals = list(goal_changes(trace["path_analysis"], locations))
-    lines = ["", "", "## 延迟复查", ""]
+        goals = list(goal_changes(paths, locations))
+    lines = {}
+    blocked = set()
     for item in findings:
         first, last = item["decision_seq"], item["recheck_seq"]
-        prefix = f"- 决策 {first} → {last}"
-        start, end = item["evidence"]
+        prefix = f"决策 {first} → {last}"
+        start, end = pair = tuple(item["evidence"])
+        check = checks.get(pair)
         if item.get("gap"):
-            lines.append(
+            blocked.add(pair)
+            lines[pair] = (
                 f"{prefix} 的返回 {start} 和 {end} 暂不能核实。{GAP_LABELS[item['gap']]}。"
+                f"仅按记录比较，{_comparison(check)}。"
             )
             continue
-        text = f"{prefix} 同参复查。{RECHECK_LABELS[item['outcome']]}。"
+        outcome = item["outcome"]
+        text = RECHECK_LABELS[outcome]
+        if check:
+            if outcome == "test_failed_to_passed":
+                missing = recheck_signals(check, gaps_only=True)
+                if missing:
+                    text += "，" + missing
+            else:
+                text = _comparison(check)
+                if (
+                    outcome == "unknown"
+                    and "unknown" not in check["signal_changes"].values()
+                ):
+                    text += "，返回证据不足以判断整体变化"
+        text = f"{prefix} 同参复查。{text}。"
         if item["kind"] == "interval_review":
             middle = rows[positions[first] + 1 : positions[last]]
             steps = " → ".join(f"{row['seq']}（{_action(row)}）" for row in middle[:4])
             if len(middle) > 4:
                 steps += f" …（共 {len(middle)} 步）"
-            text += f"仅比较返回 {start} 和 {end}。中间经过 {steps}。"
+            text += f"复查时的上下文包含原异常。仅比较返回 {start} 和 {end}。中间经过 {steps}。"
             local = [note for a, b, note in goals if first <= a < b <= last]
             if local:
                 text += "".join(local[:2]) + "目标标记还需独立验收。"
-        lines.append(text)
-    lines.extend(["", "复查只反映局部观测变化，无法据此确定中间哪一步起了作用。"])
-    return "\n".join(lines)
+        lines[pair] = text
+    for item in inspections:
+        start, *_, end = item["evidence"]
+        pair = start, end
+        if pair in blocked:
+            continue
+        check = checks[pair]
+        if pair not in lines:
+            lines[pair] = (
+                f"决策 {check['from_decision_seq']} → {check['to_decision_seq']} 相同请求"
+                f"（返回 {start}、{end}），{recheck_signals(check)}。"
+            )
+        if item["kind"] == "change_gap":
+            lines[pair] += CHANGE_LABELS[item["gap"]] + "。"
+        else:
+            lines[pair] += (
+                f"请复核决策 {item['decision_seq']} 的修改请求"
+                f"（块 {item['block']}，返回 {item['evidence'][1]}），贡献尚未确定。"
+            )
+    return lines
 
 
 def _single_report(stream, adapter, plugin):
@@ -508,13 +566,14 @@ def _single_report(stream, adapter, plugin):
     if engine is None:
         return session_report(adapter.analyze_decisions(stream), plugin=plugin)
     extra = ""
-    normalized = engine.API_VERSION in (3, 4)
+    findings = []
+    normalized = engine.API_VERSION in (3, 4, 5)
     if adapter.replay is not None and (normalized or adapter is DSH):
         source = list(stream)
         try:
             if normalized:
                 trace = adapter.analyze_context(source, verify_source=True)
-                if engine.API_VERSION == 4:
+                if engine.API_VERSION >= 4:
                     findings = interval_findings(trace, engine.review_intervals(trace))
                 else:
                     findings = delayed_rechecks(trace, engine.analyze(trace))
@@ -531,26 +590,34 @@ def _single_report(stream, adapter, plugin):
                         if "data" in e
                     }
                 findings = delayed_rechecks(trace, engine.analyze(trace, events))
-            extra = _recheck_report(trace, findings["findings"])
+            findings = findings["findings"]
         except Exception:
             # Replay and engine diagnostics may contain raw user data.
             trace = adapter.analyze_decisions(source)
             extra = unavailable
     else:
         trace = adapter.analyze_decisions(stream)
-        if engine.API_VERSION == 4 and any(
+        if engine.API_VERSION >= 4 and any(
             c["intervening_outputs"] > 0
             for c in trace["path_analysis"].get("anomaly_rechecks", [])
         ):
             extra = "\n\n缺少上下文回放，仅比较已记录的返回，无法核实中间决策看到了哪些结果。"
-    basic = session_report(trace, plugin=plugin)
+    inspections = []
     try:
-        inspection = _inspection_report(trace, engine)
+        if engine.API_VERSION >= 2 and trace["path_analysis"].get("anomaly_rechecks"):
+            gaps = engine.API_VERSION == 5
+            records = (
+                engine.review_changes(trace) if gaps else engine.inspect_requests(trace)
+            )
+            inspections = inspection_findings(trace, records, allow_gaps=gaps)[
+                "findings"
+            ]
+        reviews = _review_lines(trace, findings, inspections)
     except Exception:
-        return basic + unavailable
-    if inspection and extra == unavailable:
-        extra = "\n\n上下文复查不可用，以下仅依据已记录的返回。"
-    return basic + extra + inspection
+        return session_report(trace, plugin=plugin) + unavailable
+    if inspections and extra == unavailable:
+        extra = "\n\n上下文复查不可用，仅依据已记录的返回。"
+    return _session_report(trace, plugin, reviews) + extra
 
 
 def single_report(

@@ -578,6 +578,13 @@ class AnomalyRecheckTests(unittest.TestCase):
         self.assertEqual(case["reported_cause"], "unknown")
         self.assertEqual(case["recovery_attempts"], [])
         self.assertIn("非零退出未再出现", session_report(trace))
+        from sievol.decision_view import decision_view
+
+        for seq in (0, 2, 6, 8):
+            detail = decision_view(trace, seq, None, plugin=True)
+            self.assertIn("决策 0 → 6 同参复查（返回 3、9）", detail)
+            self.assertNotIn("654321", detail)
+            self.assertNotIn("private", detail)
         self.assertNotIn("123456", json.dumps(trace))
         self.assertNotIn("private", json.dumps(trace))
         self.assertEqual(assign_credit(trace, [])["windows"], [])
@@ -604,7 +611,7 @@ class AnomalyRecheckTests(unittest.TestCase):
             engine.API_VERSION = 2
             engine.inspect_requests.return_value = [(2, 4, 7)]
             report = single_report(iter(lines), adapter=CODEX, plugin=True)
-            self.assertIn("0 → 3 → 5", report)
+            self.assertIn("请复核决策 3 的修改请求（块 0，返回 4）", report)
             self.assertIn("不支持样本准入", report)
             self.assertNotIn("private", str(engine.inspect_requests.call_args))
             replay.assert_not_called()
@@ -635,6 +642,9 @@ class AnomalyRecheckTests(unittest.TestCase):
         (item,) = trace["path_analysis"]["anomaly_rechecks"]
         self.assertEqual(item["signal_changes"], {"nonzero_exit": "unknown"})
         self.assertEqual(item["to_decision_seq"], 3)
+        summary = session_report(trace)
+        self.assertIn("0 → 3 相同请求，复查缺少退出码", summary)
+        self.assertNotIn("非零退出未再出现", summary)
 
     def test_no_recheck_across_gaps_or_overlaps(self):
         for gap in (

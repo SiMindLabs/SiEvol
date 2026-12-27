@@ -316,7 +316,19 @@ def interval_findings(report: Trajectory, records) -> dict:
     return _review_document(report, findings)
 
 
-def inspection_findings(report: Trajectory, records) -> dict:
+CHANGE_GAPS = frozenset(
+    (
+        "mixed_signals",
+        "parallel_requests",
+        "uncertain_execution",
+        "multiple_changes",
+        "other_possible_effect",
+        "no_isolated_change",
+    )
+)
+
+
+def inspection_findings(report: Trajectory, records, *, allow_gaps=False) -> dict:
     """Bind observation-only review hints, including returns without a recorded start."""
     if report["schema"] != SCHEMA:
         raise ValueError("expected a trajectory")
@@ -332,14 +344,31 @@ def inspection_findings(report: Trajectory, records) -> dict:
         if obs["status"] in ("no_error_reported", "result_only")
         and req["semantics"]["action_types"] == ["modify"]
         and not observation_signals(obs)
+        and not (
+            allow_gaps
+            and (
+                obs.get("display_incomplete")
+                or obs.get("shell", {}).get("clipped_hint")
+            )
+        )
     }
     findings = []
     for start, target, end in records:
-        if any(type(seq) is not int for seq in (start, target, end)):
+        if type(start) is not int or type(end) is not int:
             raise ValueError("invalid inspection coordinate")
         window = windows.pop((start, end), None)
-        if not window or target not in targets:
+        if not window or (allow_gaps and not window["intervening_outputs"]):
             raise ValueError("unknown or duplicate inspection")
+        if allow_gaps and type(target) is str and target in CHANGE_GAPS:
+            findings.append(dict(kind="change_gap", evidence=[start, end], gap=target))
+            continue
+        if type(target) is not int or target not in targets:
+            raise ValueError("invalid inspection target")
+        if allow_gaps and (
+            window["new_signals"]
+            or set(window["signal_changes"].values()) != {"cleared"}
+        ):
+            raise ValueError("unresolved signals")
         seq, block = targets[target]
         if not start < seq < target < window["to_decision_seq"] < end:
             raise ValueError("inspection outside observation window")

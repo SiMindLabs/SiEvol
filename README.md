@@ -54,7 +54,9 @@ All four calls use Bash. The report distinguishes their roles and highlights the
 
 The report is in Chinese. For structured JSON, run `python3 -m sievol examples/recovery.jsonl --decisions`.
 
-SiEvol 0.5.0 adds [decision navigation](docs/trajectory.md#逐步查看决策). In DSH, use `/sievol path` to list decisions and `/sievol decision 14` to inspect one. With the Codex `sievol:review` skill, ask for the decision path or the details of decision 14. Replace 14 with an event number from the report.
+SiEvol 0.6.0 flags missing evidence when a request runs again. In this example, decision 19 reports passing tests but omits the exit code, so a clean exit remains unconfirmed. For parallel requests, [decision details](docs/trajectory.md#逐步查看决策) identify the matching request blocks. For asynchronous tasks, you can trace the final result back to the original request.
+
+In DSH, use `/sievol path` to list decisions and `/sievol decision 14` to inspect one. With the Codex `sievol:review` skill, ask for the decision path or the details of decision 14. Replace 14 with an event number from the report.
 
 ### Install the DSH plugin
 

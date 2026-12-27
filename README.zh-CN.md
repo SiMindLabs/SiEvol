@@ -54,7 +54,9 @@ python3 -m sievol.report examples/recovery.jsonl
 
 运行 `python3 -m sievol examples/recovery.jsonl --decisions` 可查看结构化 JSON。
 
-SiEvol 0.5.0 支持[逐步查看决策](docs/trajectory.md#逐步查看决策)。在 DSH 输入 `/sievol path` 查看路径，输入 `/sievol decision 14` 查看第 14 号决策。使用 Codex 的 `sievol:review` 技能时，可以说“查看决策路径”或“查看决策 14”。请用报告中的实际序号替换 14。
+SiEvol 0.6.0 会标出复查时缺少的证据。示例中第 19 号决策的测试摘要显示通过，但没有退出码，因此还不能确认命令正常退出。多个请求同时发出时，[决策详情](docs/trajectory.md#逐步查看决策)会标明前后对应的请求块。异步任务也可以从最终返回反查原请求。
+
+在 DSH 输入 `/sievol path` 查看路径，输入 `/sievol decision 14` 查看第 14 号决策。使用 Codex 的 `sievol:review` 技能时，可以说“查看决策路径”或“查看决策 14”。请用报告中的实际序号替换 14。
 
 ### 安装 DSH 插件
 

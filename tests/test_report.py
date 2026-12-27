@@ -62,7 +62,7 @@ class ReportTests(unittest.TestCase):
             engine.API_VERSION = 2
             engine.inspect_requests.return_value = [(6, 16, 21)]
             text = single_report(iter(lines))
-            self.assertIn("4 → 14 → 19", text)
+            self.assertIn("请复核决策 14 的修改请求（块 0，返回 16）", text)
             self.assertNotIn("private", text)
             engine.analyze.assert_not_called()
         data = inspection_findings(trace, [(6, 16, 21)])
@@ -159,7 +159,7 @@ class ReportTests(unittest.TestCase):
         text = result.stdout
         self.assertIn("1 次决策出现异常信号", text)
         self.assertIn("4 非零退出、测试失败 → 9 检查 → 14 修改 → 19 复测", text)
-        self.assertIn("复测摘要显示通过", text)
+        self.assertIn("复测摘要显示通过，复查缺少退出码", text)
         for token in (
             "pytest",
             "Inspect",
@@ -181,6 +181,23 @@ class ReportTests(unittest.TestCase):
             single_report(events("decisions"), decision=4)
         with self.assertRaises(ValueError):
             single_report(events("decisions"), page=2)
+
+    def test_recheck_locates_both_request_blocks_despite_reversed_returns(self):
+        lines = [line.replace("path", "file_path") for line in events("decisions")[:7]]
+        rows = list(map(json.loads, lines))
+        for seq, item in enumerate(map(json.loads, lines), 7):
+            item["seq"] = seq
+            item["data"]["step"] = 2
+            rows.append(item)
+        rows[8]["data"]["message"]["content"].pop(0)
+        rows[12]["data"]["message"]["isError"] = False
+        for decision in (1, 8):
+            detail = single_report(
+                map(json.dumps, rows), decision=decision, plugin=True
+            )
+            self.assertIn("返回 5、12，对应请求块 1 → 0", detail)
+            self.assertNotIn("a.txt", detail)
+            self.assertNotIn("b.txt", detail)
 
     def test_decision_view_shows_scope_and_missing_evidence(self):
         with patch("sievol.report._load_engine") as engine:

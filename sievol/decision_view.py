@@ -101,24 +101,53 @@ def _summary(row):
     )
 
 
+def recheck_signals(check, *, gaps_only=False):
+    """Keep missing measurements separate from observed changes."""
+    gaps = {
+        "nonzero_exit": "复查缺少退出码",
+        "test_failed": "复查缺少可比的测试结果",
+        "tool_error": "无法核实工具是否仍报错",
+        "timeout": "无法核实是否仍超时",
+    }
+    notes = []
+    for key, change in check["signal_changes"].items():
+        if change == "unknown":
+            notes.append(gaps[key])
+        elif not gaps_only:
+            notes.append(
+                SIGNALS[key] + ("再次出现" if change == "repeated" else "未再出现")
+            )
+    if not gaps_only:
+        notes.extend("新增" + SIGNALS[key] for key in check["new_signals"])
+    return "，".join(notes)
+
+
 def _links(trace, seq, locations, rows):
     paths = trace["path_analysis"]
+    pending = {
+        link["terminal_result_seq"]: link["pending_result_seq"]
+        for link in paths.get("delayed_results", [])
+    }
+
+    def request_block(decision, result):
+        original = pending.get(result, result)
+        return next(
+            request["block"]
+            for request, obs in paired_requests(rows[decision])
+            if obs["seq"] == original
+        )
+
     for check in paths.get("anomaly_rechecks", []):
         start, end = check["from_decision_seq"], check["to_decision_seq"]
-        if not start <= seq <= end:
+        first, last = check["from_result_seq"], check["to_result_seq"]
+        if not start <= seq <= end and seq not in (locations[first], locations[last]):
             continue
-        changes = {
-            "repeated": "再次出现",
-            "cleared": "未再出现",
-            "unknown": "缺少可比返回",
-        }
-        status = [SIGNALS[k] + changes[v] for k, v in check["signal_changes"].items()]
-        status.extend("新增" + SIGNALS[s] for s in check["new_signals"])
-        yield (
-            f"决策 {start} → {end} 同参复查（返回 {check['from_result_seq']}、{check['to_result_seq']}）。"
-            + "，".join(status)
-            + "。"
-        )
+        scope = f"返回 {first}、{last}"
+        if any(len(rows[d]["observation"]) > 1 for d in (start, end)):
+            left = request_block(start, first)
+            right = request_block(end, last)
+            scope += f"，对应请求块 {left} → {right}"
+        yield f"决策 {start} → {end} 同参复查（{scope}）。{recheck_signals(check)}。"
     for chain in paths.get("shell_chains", []):
         start = locations[chain["anchor_result_seq"]]
         decisions = [start] + [

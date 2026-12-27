@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from sievol.adapter import TraceAdapter
 from sievol.decision import Decision, Request, StateRef
-from sievol.report import _recheck_report, session_report, single_report
+from sievol.report import _review_lines, session_report, single_report
 from sievol.analysis import interval_findings
 from sievol.shell import bash_intent, bash_match
 from sievol.shell_result import ShellResult
@@ -115,7 +115,7 @@ class AdapterTests(unittest.TestCase):
             dict(source="agent", from_seq=1, to_seq=13, newly_completed=3, reopened=0),
         ]
         items = interval_findings(trace, [(3, 11, None)])["findings"]
-        text = _recheck_report(trace, items)
+        text = _review_lines(trace, items, [])[3, 11]
         self.assertIn("决策 1 → 5，运行时记录的目标标记新增完成 1 项", text)
         self.assertIn(
             "决策 5 → 9，Agent 自报的目标标记新增完成 0 项，重新打开 2 项", text
@@ -155,6 +155,40 @@ class AdapterTests(unittest.TestCase):
             text = single_report(iter(lines), adapter=TraceAdapter("demo", decode))
             engine.review_intervals.assert_not_called()
             self.assertIn("缺少上下文回放", text)
+
+    def test_combined_review_preserves_gaps_and_never_accepts_private_text(self):
+        lines = ["pytest -q|failed", "touch private_path|unknown", "pytest -q|passed"]
+        adapter = self._review_adapter()
+        with patch("sievol.report._load_engine") as load:
+            engine = load.return_value
+            engine.API_VERSION = 5
+            engine.review_intervals.return_value = [(3, 11, None)]
+            engine.review_changes.return_value = [(3, 7, 11)]
+            text = single_report(lines, adapter=adapter)
+            self.assertEqual(text.count("1 → 9 同参复查"), 1)
+            self.assertEqual(text.count("由失败转为通过"), 1)
+            self.assertNotIn("复测摘要显示通过", text)
+            self.assertNotIn("1 → 9 相同请求", text)
+            self.assertNotIn("private", text)
+            self.assertIn("复查时的上下文包含原异常", text)
+            self.assertIn("决策 5 的修改请求（块 0，返回 7）", text)
+            engine.review_intervals.return_value = [(3, 11, "hidden_anchor")]
+            text = single_report(lines, adapter=adapter)
+            self.assertIn("后续上下文中缺少最初的异常返回", text)
+            self.assertNotIn("复查时的上下文包含原异常", text)
+            self.assertNotIn("请复核决策", text)
+            self.assertNotIn("复测摘要显示通过", text)
+            engine.review_intervals.return_value = [(3, 11, None)]
+            for bad in (
+                [(3, "private", 11)],
+                [(3, "multiple_changes", 99)],
+                [(3, 7, 11), (3, "uncertain_execution", 11)],
+            ):
+                engine.review_changes.return_value = bad
+                text = single_report(lines, adapter=adapter)
+                self.assertIn("增强分析不可用", text)
+                self.assertNotIn("private", text)
+                self.assertNotIn("复查时的上下文包含原异常", text)
 
     def test_normalized_review_passes_only_the_replayed_trajectory(self):
         adapter = self._review_adapter()

@@ -10,7 +10,7 @@ Use `/sievol review 19` with your own decision number. Verify the original input
 
 适用于 DSH 0.3.0-rc.4。主机需安装 Node.js（^24.22.3 或 >=26.13.1）、pnpm（已验证 10.27.0）和带 SQLite 的 Python 3.10+。插件默认在 Windows 上调用 `python`，其他系统调用 `python3`。也可以在启动 DSH 前设置环境变量 `SIEVOL_PYTHON`，值为 Python 可执行文件的完整路径。
 
-基础包不包含原生扩展。增强包需与操作系统、CPU 架构及 CPython 版本匹配。增强包已在 macOS arm64 上用 CPython 3.12 和 3.14 实测，Linux 和 Windows 仍待验证。基础版已通过 Linux、Windows 和 macOS 的脚本化安装与导出验证。若 Python 版本不匹配，复盘命令会提示并返回基础报告。
+公开基础包不含原生扩展。包含本地增强分析的构建需匹配操作系统、CPU 架构及 CPython 版本。若 Python 版本不匹配，复盘命令会提示并返回基础报告。
 
 从 [npm](https://www.npmjs.com/package/@simindlabs/sievol) 安装到 DSH Web。
 
@@ -18,10 +18,10 @@ Use `/sievol review 19` with your own decision number. Verify the original input
 dsh plugin --profile web add @simindlabs/sievol
 ```
 
-也可以从 [GitHub Releases](https://github.com/SiMindLabs/SiEvol/releases) 下载基础版安装包和 `SHA256SUMS`。核对 SHA-256 后，在下载目录执行以下命令。以下以 0.5.0 为例，文件名应与下载版本一致。
+也可以从 [GitHub Releases](https://github.com/SiMindLabs/SiEvol/releases) 下载基础版安装包和 `SHA256SUMS`。核对 SHA-256 后，在下载目录执行以下命令。以下以 0.6.0 为例，文件名应与下载版本一致。
 
 ```sh
-dsh plugin --profile web add ./simindlabs-sievol-0.5.0.tgz
+dsh plugin --profile web add ./simindlabs-sievol-0.6.0.tgz
 ```
 
 如需自行构建，可在源码仓库根目录运行 `python3 plugins/dsh/pack.py`，然后进入 `local/plugins/`，将上面命令中的文件名换成本地生成的安装包名称。
@@ -32,7 +32,7 @@ dsh plugin --profile web add ./simindlabs-sievol-0.5.0.tgz
 
 ## 会话命令
 
-- `/sievol` 只读复盘当前会话。从 0.2.0 起也支持 `/sievol report`。报告分别统计决策、工具请求与返回，一次决策可以包含多个请求。包含兼容的本地增强扩展时还会检查延迟复查。
+- `/sievol` 或 `/sievol report` 只读复盘当前会话。相同请求再次执行时，报告分别核对测试摘要、退出码等信号。缺少复查退出码会明确标出。兼容的增强扩展还会在同一片段内说明原异常是否出现在复查时的上下文中。
 - `/sievol path` 分页查看完整路径。每页 20 步，`/sievol path 2` 查看第二页。
 - `/sievol decision 14` 按报告序号只读查看请求、返回、前后决策和复查证据。单步超过 20 个请求时，用 `/sievol decision 14 2` 查看第二页。此操作不会更改样本许可。
 - `/sievol check` 检查下一次工具调用的 SFT 样本准入条件，最多预览 5 条暂缓的决策。优先展示有明确测试通过信号且结构完整的决策，再展示其他完整调用、异常和证据缺失项。同一次决策的多个请求合并展示。输入仅统计决策前的消息，目标仅显示动作类型和请求数。执行结果只供复核，不作为训练输入或正确性判定。仅凭会话无法替代独立请求记录、任务策略、人工复核及数据许可。
