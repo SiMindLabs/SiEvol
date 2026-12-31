@@ -22,7 +22,7 @@ class Memory extends SessionDataService {
   async open(id) {
     const events = id === 'empty' ? [] : fixture.trim().split('\n').map(JSON.parse)
     if (changed) events[2].data.content[0].text = 'Changed task'
-    return new ArraySessionData(checkSessionLog(id, buildSessionHeader(id), events, 0, 'restore'), this)
+    return new ArraySessionData(checkSessionLog(id, buildSessionHeader(id, { cwd: id === "elsewhere" ? tmpdir() : home }), events, 0, 'restore'), this)
   }
 }
 const home = mkdtempSync(resolve(tmpdir(), 'sievol-review-'))
@@ -115,6 +115,17 @@ try {
   assert.equal(await execute(agent, '/sievol check'), samples)
   assert.match(await execute(agent, '/sievol review 999', 'error'), /没有可复核/)
   assert.match(await execute(agent, '/sievol export 19', 'error'), /请先用/)
+  const drafts = JSON.parse(readFileSync(resolve(process.argv[3], 'package.json'))).sievolDrafts
+  const learning = drafts && !process.argv.includes('--fallback') && (await execute(agent, '/sievol memory')).includes('memory export')
+  const accept = async (who, action) => {
+    const preview = await execute(who, '/sievol memory ' + action)
+    return execute(who, preview.match(/\/sievol memory confirm [a-f0-9]{12}/)[0])
+  }
+  let origin
+  if (learning) {
+    origin = (await accept(agent, 'save 4 PRIVATE_DRAFT')).match(/[a-f0-9]{12}/)[0]
+    assert.match(await execute(agent, '/sievol memory export ' + origin, 'error'), /请先用/)
+  }
   const card = await execute(agent, '/sievol review 4')
   await execute(agent, card.match(/\/sievol review 4 approve [0-9a-f]{12}/)[0])
   const missing = await execute(agent, '/sievol export 4', 'error')
@@ -153,7 +164,30 @@ try {
   policy.rules[0].params.names = ['bash']
   save('policy', policy)
   assert.match(await execute(agent, '/sievol check'), /决策 4 已准入/)
-  assert.match(await execute(agent, '/sievol export 4'), /已导出决策 4/)
+  if (learning) {
+    assert.match(await execute(agent, '/sievol memory export ' + origin), /已导出决策 4/)
+    assert(!readFileSync(target, 'utf8').includes('PRIVATE_DRAFT'))
+    assert.match(await execute(agent, '/sievol memory progress ' + origin), /关联导出记录 1 条.*训练情况未知/)
+    await accept(agent, 'delete ' + origin)
+    if ((await execute(agent, '/sievol memory')).includes('memory export-used')) {
+      const prior = await agentFor('prior')
+      const ref = (await accept(prior, 'save 14 PRIVATE_PRIOR')).match(/[a-f0-9]{12}/)[0]
+      await accept(agent, 'feedback ' + ref + ' 4 support used')
+      assert.match(await execute(agent, '/sievol memory candidates'), /决策 4 .*返回有异常.*sievol review 4/)
+      assert.match(await execute(prior, '/sievol memory export-used ' + ref, 'error'), /缺少/)
+      assert.match(await execute(agent, '/sievol memory export-used ' + ref, 'error'), /未覆盖/)
+      const original = readFileSync(target, 'utf8')
+      rmSync(target)
+      assert.match(await execute(agent, '/sievol memory export-used ' + ref), /已导出决策 4/)
+      assert.equal(readFileSync(target, 'utf8'), original)
+      await accept(agent, 'undo ' + ref)
+      assert.match(await execute(agent, '/sievol memory candidates'), /暂无/)
+      assert.match(await execute(agent, '/sievol memory export-used ' + ref, 'error'), /缺少/)
+      await accept(prior, 'delete ' + ref)
+    }
+  } else {
+    assert.match(await execute(agent, '/sievol export 4'), /已导出决策 4/)
+  }
   const row = JSON.parse(readFileSync(target, 'utf8'))
   assert.deepEqual(Object.keys(row).sort(), ['completion', 'prompt', 'tools'])
   assert.deepEqual(row.prompt, [{ role: 'user', content: prompt[0].content[0].text }])
@@ -170,6 +204,63 @@ try {
   assert.equal(await execute(agent, '/sievol secret-argument', 'error'), help)
   assert.equal(await execute(agent, '/sievol'), report)
   assert.doesNotMatch(JSON.stringify(await agent.session.readonlyView().readEvents()), /secret-argument/)
+
+  assert.equal(help.includes('/sievol memory'), Boolean(drafts))
+  if (drafts && process.argv.includes('--fallback')) {
+    assert.match(await execute(agent, '/sievol memory', 'error'), /不支持经验草稿/)
+  } else if (drafts) {
+    const cmd = (who, action = '', kind) => execute(who, '/sievol memory' + action, kind)
+    const confirm = result => result.match(/ confirm [a-f0-9]{12}/)[0]
+    const idea = '改动后核对测试范围'
+    const save = ' save 14 ' + idea
+    const source = await agentFor('notes')
+    assert.match(await cmd(source), /草稿 0 条/)
+    assert.match(await cmd(source, ' save 15 无效', 'error'), /未找到/)
+    const preview = await cmd(source, save)
+    assert(!preview.includes(idea))
+    assert.match(await cmd(empty, confirm(preview), 'error'), /确认码无效/)
+    const saved = await cmd(source, confirm(preview))
+    const key = saved.match(/[a-f0-9]{12}/)[0]
+    assert.match(await cmd(source, confirm(preview), 'error'), /确认码无效/)
+    assert.match(await cmd(source, confirm(await cmd(source, save))), new RegExp(key))
+    const reopened = await agentFor('notes')
+    assert.match(await cmd(reopened), /草稿 1 条/)
+    assert(!JSON.stringify(await source.session.readonlyView().readEvents()).includes(idea))
+    assert.match(await cmd(reopened, ' source ' + key), /决策 14 · 修改/)
+    changed = true
+    assert.match(await cmd(await agentFor('notes'), ' source ' + key, 'error'), /无法核对来源/)
+    changed = false
+    assert.match(await cmd(empty, ' source ' + key, 'error'), /原会话/)
+    assert.match(await cmd(await agentFor('elsewhere')), /草稿 0 条/)
+    assert.equal((await cmd(empty, ' show ' + key)).includes(idea), true)
+    if (learning) {
+      const examiner = await agentFor('exam')
+      assert.match(await cmd(examiner, ' recall 测试'), new RegExp(key))
+      assert.match(await cmd(examiner, ' recall unrelated'), /未找到/)
+      await accept(examiner, 'test ' + key + ' model-v1 19 blind pass')
+      assert.match(await cmd(source, ' progress ' + key), /无提示通过 1\/1/)
+      await accept(examiner, 'untest ' + key)
+      assert.match(await cmd(source, ' progress ' + key), /暂无评测/)
+    }
+    if ((await cmd(source)).includes('memory feedback')) {
+      const voter = await agentFor('feedback')
+      assert.match(await cmd(source, ' status ' + key), /未评分/)
+      assert.match(await cmd(source, ' feedback ' + key + ' 19 support', 'error'), /来源会话/)
+      const vote = ' feedback ' + key + ' 19 support used'
+      const first = await cmd(voter, vote)
+      assert.match(first, /明确采用/)
+      assert.match(await cmd(source, ' status ' + key), /未评分/)
+      assert.match(await cmd(voter, confirm(first)), /可信度 0.67[\s\S]*明确采用 1/)
+      assert.match(await cmd(await agentFor('feedback'), ' status ' + key), /本会话决策 19/)
+      assert.match(await cmd(voter, vote, 'error'), /已反馈/)
+      assert.match(await cmd(voter, confirm(await cmd(voter, ' undo ' + key))), /未评分/)
+      assert.match(await cmd(voter, confirm(await cmd(voter, ' feedback ' + key + ' 19 challenge'))), /可信度 0.33/)
+      assert.match(await cmd(source, ' status ' + key), /反例 1/)
+      assert.match(await cmd(source, ' sleeping'), /休眠工作区经验草稿 0 条/)
+    }
+    assert.match(await cmd(empty, confirm(await cmd(empty, ' delete ' + key))), /已删除/)
+    assert.match(await cmd(source), /草稿 0 条/)
+  }
   console.log('DSH plugin checks passed', process.argv[3])
 } finally {
   await ctx.fiber.dispose()

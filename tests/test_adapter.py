@@ -318,3 +318,29 @@ class DelayedFeedbackTests(unittest.TestCase):
         self.assertNotIn("private-job", str(trace))
         self.assertIn("1 条延迟返回", session_report(trace))
         self.assertTrue(all(row["reward"] is None for row in trace["transitions"]))
+
+
+class RecallToolTests(unittest.TestCase):
+    def test_unavailable_is_not_a_negative_and_scope_is_not_model_input(self):
+        from sievol.recall import ExperienceTool
+        from sievol.evidence import document_id
+
+        def timeout(*args):
+            raise TimeoutError
+
+        log = []
+        tool = ExperienceTool(
+            lookup=timeout,
+            source="model",
+            context_id=document_id("context"),
+            record=log.append,
+        )
+        with self.assertRaises(TypeError):
+            tool.recall_experience("resource", "change", source="manual")
+        with self.assertRaises(ValueError):
+            tool.recall_experience("resource", "raw command text")
+        self.assertFalse(log)
+        result = tool.recall_experience("resource", "change")
+        self.assertEqual(result["status"], "unavailable")
+        self.assertEqual(log[0]["source"], "model")
+        self.assertFalse(log[0]["training_eligible"])

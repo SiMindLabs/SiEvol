@@ -135,7 +135,19 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from sievol.report import single_report
 
-    if sys.argv[1] in ("path", "decision"):
+    if sys.argv[1] == "memory" and Path(__file__).with_name("memory.py").is_file():
+        import memory
+        import reviews
+
+        try:
+            print(memory.run(sys.stdin, PENDING))
+        except reviews.CommandRejected as exc:
+            print(exc)
+            sys.exit(65)
+        except Exception:
+            print("经验操作失败，请检查工作区、会话和本地存储。")
+            sys.exit(65)
+    elif sys.argv[1] in ("path", "decision"):
         from sievol.decision_view import ViewError
 
         path = sys.argv[1] == "path"

@@ -1,3 +1,5 @@
+import { randomBytes, createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { resolve as absolutePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +11,10 @@ export const inject = ['commands']
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const limit = 64 * 1024 * 1024
-const usage = '/sievol 或 /sievol report  只读复盘当前会话\n/sievol path [页码]  查看完整决策路径\n/sievol decision <决策序号> [页码]  只读查看请求、返回和复查证据\n/sievol check  预览工具调用候选并检查准入条件\n/sievol review <决策序号>  查看并复核单条候选\n/sievol policy allow <工具名...>  设置本会话的训练工具范围\n/sievol policy  查看范围，policy clear 清除\n/sievol export <决策序号>  导出一条已授权的本地 SFT 样本'
+const drafts = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).sievolDrafts === true
+const pending = new WeakMap()
+const usage = '/sievol 或 /sievol report  只读复盘当前会话\n/sievol path [页码]  查看完整决策路径\n/sievol decision <决策序号> [页码]  只读查看请求、返回和复查证据\n/sievol check  预览工具调用候选并检查准入条件\n/sievol review <决策序号>  查看并复核单条候选\n/sievol policy allow <工具名...>  设置本会话的训练工具范围\n/sievol policy  查看范围，policy clear 清除\n/sievol export <决策序号>  导出一条已授权的本地 SFT 样本' +
+  (drafts ? '\n/sievol memory  查看工作区经验和操作帮助' : '')
 const failure = (text) => ({ kind: 'error', text })
 
 function analyze(mode, lines, signal, sessionId) {
@@ -35,6 +40,55 @@ function analyze(mode, lines, signal, sessionId) {
   })
 }
 
+async function memory(session, input, lines, signal, captures = []) {
+  const cwd = session.header?.cwd
+  if (!cwd) return failure('缺少会话工作目录，无法访问经验库。')
+  const send = (action, data, source = []) => analyze('memory',
+    JSON.stringify({ cwd, action, ...data }) + '\n' + source.join(''), signal, session.id)
+  const save = /^memory save (0|[1-9]\d{0,9}) (.{1,1000})$/u.exec(input)
+  const confirm = /^memory confirm ([a-f0-9]{12})$/.exec(input)
+  const feedback = /^memory feedback ([a-f0-9]{12}) (0|[1-9]\d{0,9}) (support|challenge|unknown)( used)?$/.exec(input)
+  const recall = /^memory recall (.{1,200})$/u.exec(input)
+  if (recall) return send('recall', { query: recall[1] })
+  const probe = /^memory test ([a-f0-9]{12}) ([A-Za-z0-9][A-Za-z0-9._:/-]{0,79}) (0|[1-9]\d{0,9}) (blind|aided) (pass|fail|unknown)$/.exec(input)
+  const item = /^memory (show|status|source|delete|undo|export|export-used|progress|untest) ([a-f0-9]{12})$/.exec(input)
+  const list = /^memory(?: (list|sleeping)(?: ([1-9]\d{0,5}))?)?$/.exec(input)
+  if (list) return send('list', { page: Number(list[2] || 1), sleeping: list[1] === 'sleeping' })
+  if (input === 'memory candidates') return send('candidates', {}, lines)
+  if (item && ['export', 'export-used'].includes(item[1])) return send(item[1], { id: item[2], captures }, lines)
+  if (item && !['undo', 'untest', 'delete'].includes(item[1])) return send(item[1], { id: item[2] }, item[1] === 'source' ? lines : [])
+  if (!save && !confirm && !item && !feedback && !probe) return failure('用 /sievol memory 查看操作说明。经验限单行 1000 字。')
+  const previous = pending.get(session)
+  pending.delete(session)
+  if (previous) clearTimeout(previous.timer)
+  if (confirm && (!previous || previous.token !== confirm[1] || previous.cwd !== cwd || previous.until < Date.now())) {
+    return failure('确认码无效或已过期，请重新预览。')
+  }
+  const data = confirm ? previous.data
+    : probe ? { id: probe[1], model: probe[2], seq: Number(probe[3]), mode: probe[4], outcome: probe[5] }
+    : item?.[1] === 'untest' ? { id: item[2], outcome: 'undo' }
+    : feedback ? { id: feedback[1], seq: Number(feedback[2]), verdict: feedback[3], used: Boolean(feedback[4]) }
+    : save ? { seq: Number(save[1]), idea: save[2] }
+    : { id: item[2], verdict: item[1] === 'undo' ? 'undo' : undefined }
+  const source = data.seq === undefined ? [] : lines.slice(0, data.seq + 1)
+  const hash = createHash('sha256').update(source.join('')).digest('hex')
+  const action = data.outcome ? 'test' : data.verdict ? 'feedback' : data.id ? 'delete' : 'save'
+  if (confirm) {
+    if (previous.hash !== hash) return failure('来源已变更，请重新预览。')
+    return send(action, data, source)
+  }
+  const result = await send(action === 'save' ? 'preview' : 'preview-' + action, data, source)
+  if (result.kind !== 'success') return result
+  const token = randomBytes(6).toString('hex')
+  const timer = setTimeout(() => {
+    if (pending.get(session)?.token === token) pending.delete(session)
+  }, 300000)
+  timer.unref()
+  pending.set(session, { data, token, hash, cwd, timer, until: Date.now() + 300000 })
+  result.text += '\n5 分钟内确认请执行 /sievol memory confirm ' + token
+  return result
+}
+
 async function run({ agent, rawInput, commandId, signal }, lookup) {
   const command = rawInput.trim()
   const input = command === 'report' ? '' : command
@@ -43,13 +97,20 @@ async function run({ agent, rawInput, commandId, signal }, lookup) {
   const review = /^review\s+(?:0|[1-9]\d{0,9})(?:\s+(?:approve|deny|revoke)\s+[0-9a-f]{12})?$/.test(input)
   const exporting = /^export (?:0|[1-9]\d{0,9})$/.test(input)
   const policy = /^policy(?: clear| allow(?: [a-zA-Z0-9_.:-]{1,100}){1,32})?$/.test(input)
-  if (input && !inspect && input !== 'check' && !review && !exporting && !policy) return failure(usage)
-  const needsCapture = input && !inspect
+  const isMemory = drafts && /^memory(?: |$)/.test(input)
+  if (input && !isMemory && !inspect && input !== 'check' && !review && !exporting && !policy) return failure(usage)
+  const memoryExport = isMemory && /^memory export(?:-used)? /.test(input)
+  const needsCapture = input && !inspect && (!isMemory || memoryExport)
   const id = agent.session.id
-  if (needsCapture && (typeof id !== 'string' || !id)) return failure('无法确认会话身份。')
+  if ((needsCapture || isMemory) && (typeof id !== 'string' || !id)) return failure('无法确认会话身份。')
   try {
     signal.throwIfAborted()
     if (policy) return await analyze(input, '', signal, id)
+    // Listing, showing and deleting drafts never require the session log.
+    if (isMemory && !memoryExport && input !== 'memory candidates' && !/^memory (?:source|save|feedback|test) /.test(input) &&
+        !(input.startsWith('memory confirm ') && pending.get(agent.session)?.data.seq !== undefined)) {
+      return await memory(agent.session, input, [], signal)
+    }
     const captures = []
     const events = await agent.session.readonlyView().readEvents()
     signal.throwIfAborted()
@@ -79,6 +140,8 @@ async function run({ agent, rawInput, commandId, signal }, lookup) {
       if (event.type !== 'command/run' && event.type !== 'command/done') snapshotEnd = lines.length
     }
     if (!found) return failure('当前会话快照不完整，请重试。')
+    if (memoryExport || input === 'memory candidates') lines.length = snapshotEnd
+    if (isMemory) return await memory(agent.session, input, lines, signal, captures)
     if (!decisions && (review || exporting)) return failure('当前会话还没有可复核或导出的模型决策。')
     if (!decisions) return { kind: 'success', text: '当前会话还没有可复盘的模型决策。' }
     if (needsCapture) {

@@ -57,6 +57,8 @@ def verify_archive(archive, engine=None, candidate=False):
             raise ValueError("non-release packages must be private")
         if engine:
             expected.add("package/sievol/" + engine.name)
+            if manifest.get("sievolDrafts") is True:
+                expected.add("package/memory.py")
             if (
                 manifest.get("os") != [sys.platform]
                 or manifest.get("sievolEngine") != engine.name
@@ -64,7 +66,7 @@ def verify_archive(archive, engine=None, candidate=False):
                 != engine.read_bytes()
             ):
                 raise ValueError("missing native package restrictions")
-        elif {"os", "cpu", "sievolEngine"} & manifest.keys():
+        elif {"os", "cpu", "sievolEngine", "sievolDrafts"} & manifest.keys():
             raise ValueError("unexpected platform restriction in basic package")
         if sorted(bundle.getnames()) != sorted(expected) or not all(
             f.isfile() for f in bundle

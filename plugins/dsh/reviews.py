@@ -63,6 +63,23 @@ def database(path):
     return db
 
 
+def linked_exports(draft):
+    """Count recorded exports only. Files may have been moved or removed."""
+    path = database_path()
+    if not path.exists():
+        return 0
+    with closing(
+        sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)
+    ) as db:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sample_sources'"
+        ).fetchone():
+            return 0
+        return db.execute(
+            "SELECT count(*) FROM sample_sources WHERE draft=?", (draft,)
+        ).fetchone()[0]
+
+
 def review(db, session, keys, candidates, args, describe, pending, lines):
     seq = int(args[0])
     item = next((i for i in candidates if i["record"]["decision_seq"] == seq), None)
@@ -188,7 +205,7 @@ def session_rules(report, names):
     )
 
 
-def run(lines, args, describe, pending, render):
+def run(lines, args, describe, pending, render, *, experience=None):
     mode, *args = args
     session = hashlib.sha256(os.environ["SIEVOL_SESSION_ID"].encode()).hexdigest()
     path = database_path()
@@ -288,7 +305,15 @@ def run(lines, args, describe, pending, render):
                     f"未导出。请先用 /sievol review {seq} 核对并授权该条单请求决策。"
                 )
             return export_one(
-                lines, evidence, path, session, keys[seq], seq, digest, local_policy
+                lines,
+                evidence,
+                path,
+                session,
+                keys[seq],
+                seq,
+                digest,
+                local_policy,
+                experience=experience,
             )
         if evidence:
             report, candidates = preview(lines, **evidence)
@@ -316,7 +341,9 @@ def load_evidence(folder):
     return evidence
 
 
-def export_one(lines, evidence, path, session, key, seq, digest, local_policy):
+def export_one(
+    lines, evidence, path, session, key, seq, digest, local_policy, *, experience=None
+):
     missing = []
     if not any(
         r["decision_seq"] == seq
@@ -368,6 +395,28 @@ def export_one(lines, evidence, path, session, key, seq, digest, local_policy):
                 temp = Path(out.name)
                 json.dump(samples[seq], out, ensure_ascii=False, allow_nan=False)
                 out.write("\n")
+            if experience:
+                db.execute("""CREATE TABLE IF NOT EXISTS sample_sources(
+                    draft TEXT NOT NULL, prefix TEXT NOT NULL, snapshot TEXT NOT NULL,
+                    seq INTEGER NOT NULL, sample_sha256 TEXT NOT NULL,
+                    PRIMARY KEY(draft,snapshot,seq))""")
+                if "relation" not in {
+                    column[1]
+                    for column in db.execute("PRAGMA table_info(sample_sources)")
+                }:
+                    db.execute(
+                        "ALTER TABLE sample_sources ADD COLUMN relation TEXT NOT NULL DEFAULT 'origin'"
+                    )
+                db.execute(
+                    "INSERT OR REPLACE INTO sample_sources(draft,prefix,snapshot,seq,sample_sha256,relation) VALUES(?,?,?,?,?,?)",
+                    (
+                        *experience[:2],
+                        digest,
+                        seq,
+                        hashlib.sha256(temp.read_bytes()).hexdigest(),
+                        experience[2],
+                    ),
+                )
             os.link(temp, destination)
         except FileExistsError:
             raise CommandRejected(

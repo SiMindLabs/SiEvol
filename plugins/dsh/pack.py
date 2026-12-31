@@ -62,7 +62,7 @@ def pack(destination, engine=None, *, candidate=False):
                 )
             shutil.copyfile(engine, stage / "sievol" / engine.name)
             # macOS extension suffixes do not identify CPU architecture.
-            subprocess.run(
+            optional = subprocess.check_output(
                 [
                     sys.executable,
                     "-I",
@@ -70,11 +70,15 @@ def pack(destination, engine=None, *, candidate=False):
                     "-B",
                     "-c",
                     "import sys; sys.path.insert(0, '.'); from sievol.report import _load_engine; "
-                    "engine = _load_engine(); sys.exit(0 if callable(engine.analyze) else 1)",
+                    "engine = _load_engine(); assert callable(engine.analyze); "
+                    "print('drafts' in getattr(engine, 'CAPABILITIES', ()) and all(callable(getattr(engine, k, None)) for k in ('save_draft', 'read_draft', 'draft_index', 'delete_draft')))",
                 ],
                 cwd=stage,
-                check=True,
             )
+            if optional.strip() == b"True":
+                metadata["sievolDrafts"] = True
+                shutil.copyfile(HERE / "memory.py", stage / "memory.py")
+                metadata["files"].append("memory.py")
             cpu = {
                 "x86_64": "x64",
                 "amd64": "x64",
