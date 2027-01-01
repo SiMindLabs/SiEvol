@@ -5,9 +5,9 @@
   <a href="#快速开始">快速开始</a> · <a href="#生态集成">DSH 与 Codex</a> · <a href="#文档">文档</a> · <a href="https://github.com/SiMindLabs/SiEvol/releases">版本发布</a> · <a href="README.md">English</a>
 </p>
 
-**SiEvol 帮助你从 Agent 的执行经历中找出值得学习的决策，将复核通过的工具调用转化为后训练数据。**
+**SiEvol 是一个面向 AI Agent 自进化的经验学习引擎，帮助 Agent 从自身经历中学习。**
 
-一次任务可能先失败，经过排查和修改才通过。SiEvol 将 DeepSeek Harness（DSH）与 Codex 的执行记录整理成统一的决策轨迹，帮助你追踪异常后的动作。构造训练样本时，只使用决策前可见的上下文。
+SiEvol 关注真实环境中状态难以重置、任务难以重复、缺少标准答案的学习场景。从单次经历中挖掘决策价值，进行多步决策的信用归因，提取学习信号，发现、积累和修正经验，并将有价值的经验转化为后训练数据，推动模型能力的持续内化与进化。
 
 ## 核心能力
 
@@ -106,3 +106,5 @@ SiEvol 的长期目标是实现 **Agent 自进化**，让模型通过真实执�
 ## 许可证
 
 本仓库源码和 DSH 基础插件采用 [Apache-2.0](LICENSE) 许可证。
+
+<p align="center"><em>Love is SiEvol.</em></p>

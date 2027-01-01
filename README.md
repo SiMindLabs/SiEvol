@@ -5,9 +5,9 @@
   <a href="#quick-start">Quick start</a> · <a href="#integrations">DSH &amp; Codex</a> · <a href="#documentation">Documentation</a> · <a href="https://github.com/SiMindLabs/SiEvol/releases">Releases</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-**SiEvol helps you identify which agent decisions are worth learning from and turn reviewed tool calls into post-training data.**
+**SiEvol is an experience-based learning engine that helps AI agents evolve by learning from their own actions and the feedback they receive.**
 
-An agent may need several attempts to complete a task. SiEvol turns DeepSeek Harness (DSH) and Codex logs into a common decision trajectory so you can trace what happened after a failure. Training inputs include only context available before the decision.
+SiEvol focuses on real-world tasks where resetting the environment or repeating a task is difficult and there may be no single right answer. From a single execution trace, SiEvol identifies decisions worth learning from, assigns credit across steps, and extracts learning signals. The goal is to build and refine lessons as feedback accumulates, then turn the most useful ones into post-training data so models can internalize what they learn.
 
 ## Core features
 
@@ -106,3 +106,5 @@ Detailed guides are in Chinese. See [Contributing](CONTRIBUTING.md) for developm
 ## License
 
 The source in this repository and the basic DSH plugin are licensed under [Apache-2.0](LICENSE).
+
+<p align="center"><em>Love is SiEvol.</em></p>
