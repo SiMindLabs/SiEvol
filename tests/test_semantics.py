@@ -1,5 +1,6 @@
 import json
 import unittest
+from session_fixture import change_call
 from pathlib import Path
 
 from sievol.dsh import analyze, analyze_decisions
@@ -106,13 +107,6 @@ class EvidenceTests(unittest.TestCase):
             for r in self.report()["transitions"]
         ]
 
-    def change_call(self, seq, name, args):
-        for block in (
-            self.events[seq]["data"]["message"]["content"][0],
-            self.events[seq + 1]["data"],
-        ):
-            block.update(name=name, arguments=json.dumps(args))
-
     def test_retry_repair_and_readback_have_distinct_evidence(self):
         first, retry, repair, readback = self.semantics()
         self.assertEqual(first["recovery_strategy"], "unknown")
@@ -128,20 +122,28 @@ class EvidenceTests(unittest.TestCase):
         )
 
     def test_different_file_is_not_retry_or_repair(self):
-        self.change_call(8, "write", {"file_path": "/other", "content": "Draft"})
+        change_call(
+            self.events, 8, "write", {"file_path": "/other", "content": "Draft"}
+        )
         self.assertIsNone(self.semantics()[1]["prior_result_seq"])
         self.assertIsNone(self.semantics()[2]["prior_result_seq"])
 
     def test_pagination_is_not_recovery(self):
         for i, offset in [(3, 1), (8, 11)]:
-            self.change_call(
-                i, "read", {"file_path": "/note", "offset": offset, "limit": 10}
+            change_call(
+                self.events,
+                i,
+                "read",
+                {"file_path": "/note", "offset": offset, "limit": 10},
             )
         self.assertEqual(self.semantics()[1]["recovery_strategy"], "unknown")
 
     def test_key_order_does_not_change_retry(self):
-        self.change_call(
-            8, "write", {"content": "Draft", "file_path": "/example/note.txt"}
+        change_call(
+            self.events,
+            8,
+            "write",
+            {"content": "Draft", "file_path": "/example/note.txt"},
         )
         self.assertEqual(self.semantics()[1]["recovery_strategy"], "retry_candidate")
 

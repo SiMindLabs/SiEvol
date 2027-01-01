@@ -53,7 +53,7 @@ def _assistant(blocks, offset):
     return dict(role="assistant", tool_calls=calls), pending
 
 
-def _prompt(history, local_ollama, dsh_runtime):
+def _prompt(history, local_ollama, dsh_runtime, allow_history_text):
     prompt = []
     pending = {}
     offset = 0
@@ -74,7 +74,12 @@ def _prompt(history, local_ollama, dsh_runtime):
         elif pending:
             raise Unrepresentable("missing_tool_result")
         elif role == "assistant" and any(b.get("type") == "tool-call" for b in blocks):
-            item, pending = _assistant(blocks, offset)
+            # A single leading text block can be preserved without reordering calls.
+            if allow_history_text and blocks[0].get("type") == "text":
+                item, pending = _assistant(blocks[1:], offset)
+                item["content"] = _text(blocks[:1])
+            else:
+                item, pending = _assistant(blocks, offset)
             offset += len(pending)
         elif role == "system" and (local_ollama or dsh_runtime) and blocks:
             item = dict(role=role, content="\n\n".join(_text([b]) for b in blocks))
@@ -88,9 +93,17 @@ def _prompt(history, local_ollama, dsh_runtime):
     return prompt, offset
 
 
-def compose(history, tools, calls, *, local_ollama=False, dsh_runtime=False):
+def compose(
+    history,
+    tools,
+    calls,
+    *,
+    local_ollama=False,
+    dsh_runtime=False,
+    allow_history_text=False,
+):
     """No review, outcome, later action or execution event is an input here."""
-    prompt, offset = _prompt(history, local_ollama, dsh_runtime)
+    prompt, offset = _prompt(history, local_ollama, dsh_runtime, allow_history_text)
     definitions = []
     for tool in tools:
         if set(tool) != {"name", "description", "parameters"}:

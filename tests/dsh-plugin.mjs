@@ -77,6 +77,8 @@ try {
   assert.match(samples, /未导出样本或授权训练/)
   assert.match(samples, /缺少使用许可 · 4 项/)
   assert.doesNotMatch(samples, /无法完整回放/)
+  assert.match(samples, /可逐条复核的暂缓决策 4 项，其中已核对独立请求 0 项/)
+  assert.match(samples, /即使获批也无法导出/)
   const open = async () => {
     const card = await execute(agent, '/sievol review 19')
     assert.match(card, /决策 19、执行 20 和结果 21/)
@@ -139,8 +141,6 @@ try {
   const policy = loadFixture('alignment-policy')
   const scope = loadFixture('repair-scope')
   scope.trace_id = 'sha256:' + digest
-  save('scope', scope)
-  save('policy', policy)
   // Simulated provider input at the first call. Do not derive digests from replay.
   const ref = value => 'sha256:' + createHash('sha256').update(JSON.stringify(value)).digest('hex')
   const prompt = [{ id: 'q', role: 'user', source: { kind: 'user' }, content: [
@@ -156,6 +156,11 @@ try {
   save('requests', { ...requests, records: [{ ...record, tools_ref: ref([]) }] })
   assert.match(await execute(agent, '/sievol export 4', 'error'), /未导出/)
   save('requests', requests)
+  const partial = await execute(agent, '/sievol check')
+  assert.match(partial, /已核对独立请求 1 项/)
+  assert.match(partial, /候选预览.*\r?\n- 决策 4 · 暂缓/)
+  save('scope', scope)
+  save('policy', policy)
   await execute(agent, '/sievol policy allow bash')
   policy.rules[0].params.names = ['read']
   save('policy', policy)
@@ -167,7 +172,7 @@ try {
   if (learning) {
     assert.match(await execute(agent, '/sievol memory export ' + origin), /已导出决策 4/)
     assert(!readFileSync(target, 'utf8').includes('PRIVATE_DRAFT'))
-    assert.match(await execute(agent, '/sievol memory progress ' + origin), /关联导出记录 1 条.*训练情况未知/)
+    assert.match(await execute(agent, '/sievol memory progress ' + origin), /关联导出记录 1 条（原始经历 1 条，后续采用 0 条）.*训练情况未知/)
     await accept(agent, 'delete ' + origin)
     if ((await execute(agent, '/sievol memory')).includes('memory export-used')) {
       const prior = await agentFor('prior')
@@ -179,6 +184,7 @@ try {
       const original = readFileSync(target, 'utf8')
       rmSync(target)
       assert.match(await execute(agent, '/sievol memory export-used ' + ref), /已导出决策 4/)
+      assert.match(await execute(agent, '/sievol memory progress ' + ref), /原始经历 0 条，后续采用 1 条/)
       assert.equal(readFileSync(target, 'utf8'), original)
       await accept(agent, 'undo ' + ref)
       assert.match(await execute(agent, '/sievol memory candidates'), /暂无/)

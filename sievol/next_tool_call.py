@@ -22,6 +22,18 @@ from .sft_sample import Unrepresentable, compose
 from .trajectory import observation_signals, paired_requests
 
 SPEC = dict(algorithm="sft", objective="next_tool_call", granularity="step")
+# Missing evidence can defer release without making a reconstructed row invalid.
+# Unknown reasons remain blocking, including conflicting or negative feedback.
+CANDIDATE_PENDING = {
+    "permission_unknown",
+    "sensitivity_unknown",
+    "request_unverified",
+    "policy_unconfigured",
+    "tool_selection_unreviewed",
+    "arguments_unreviewed",
+    "tool_selection_rule_only",
+    "arguments_rule_only",
+}
 EXCLUDE = {
     "no_tool_request",
     "interrupted",
@@ -165,14 +177,18 @@ def _step(row, checks, opinions, access, gate, request_index, unmatched):
         blocks=refs,
     )
     if status == "ready":
-        item["input_ref"] = dict(
-            before_seq=seq,
-            snapshot_ref=state["snapshot_ref"],
-            message_seqs=[msg["seq"] for msg in state["messages"]],
-            header_seq=state["header_seq"],
-            tools_ref=state["tools_ref"],
-        )
+        item["input_ref"] = _input_ref(state, seq)
     return item
+
+
+def _input_ref(state, seq):
+    return dict(
+        before_seq=seq,
+        snapshot_ref=state["snapshot_ref"],
+        message_seqs=[msg["seq"] for msg in state["messages"]],
+        header_seq=state["header_seq"],
+        tools_ref=state["tools_ref"],
+    )
 
 
 def _summary(records, success):
@@ -313,21 +329,65 @@ def screen(
 
 def build(lines, *, include_histories=False, **evidence):
     """Return a body-free audit and separate in-memory rows keyed by decision."""
+    return _build(lines, include_histories, evidence, candidates=False)
+
+
+def build_candidates(lines, *, decisions=None, **evidence):
+    """Reconstruct local candidates only. No sample is approved by this API."""
+    selected = None if decisions is None else set(decisions)
+    return _build(lines, False, evidence, candidates=True, decisions=selected)
+
+
+def _build(lines, include_histories, evidence, *, candidates, decisions=None):
     samples = {}
     with io.StringIO() as source:
         history_keys = set() if include_histories else None
-        report, _ = _screen(lines, source, history_keys, **evidence)
+        report, trace = _screen(lines, source, history_keys, **evidence)
         if include_histories:
             report["history_keys"] = sorted(history_keys)
         local_ollama = (evidence.get("requests") or {}).get(
             "projection"
         ) == "dsh_ollama_local"
         dsh_runtime = report["request_source"] == "dsh_runtime_capture"
-        approved = {
-            r["decision_seq"]: r for r in report["records"] if r["status"] == "ready"
+        selected = {}
+        # Reviews were validated by _screen. A restricted prior message can
+        # also be a non-tool decision, absent from tool-specific access checks.
+        restricted = {
+            entry["decision_seq"]
+            for entry in (evidence.get("review") or {}).get("reviews", [])
+            if entry["permission"] == "denied" or entry["sensitivity"] == "sensitive"
         }
-        for seq, history, tools, calls in read_steps(source, approved.values()):
-            row = approved[seq]
+        for row, step in zip(report["records"], trace["transitions"], strict=True):
+            seq = row["decision_seq"]
+            if candidates:
+                if decisions is not None and seq not in decisions:
+                    continue
+                row["pending"] = [r for r in row["reasons"] if r in CANDIDATE_PENDING]
+                row["reasons"] = [
+                    r for r in row["reasons"] if r not in CANDIDATE_PENDING
+                ]
+                if row["reasons"]:
+                    continue
+                ref = _input_ref(step["state"], seq)
+                if restricted.intersection(ref["message_seqs"]):
+                    row.update(status="excluded", reasons=["restricted_history"])
+                    row.pop("input_ref", None)
+                    continue
+                row["input_ref"] = ref
+                row["request_evidence"] = (
+                    report["request_source"]
+                    if row["request_check_index"] is not None
+                    else "reconstructed"
+                )
+            elif row["status"] != "ready":
+                continue
+            selected[seq] = row
+        if candidates and decisions is not None:
+            report["records"] = [
+                r for r in report["records"] if r["decision_seq"] in decisions
+            ]
+        for seq, history, tools, calls in read_steps(source, selected.values()):
+            row = selected[seq]
             try:
                 sample = compose(
                     history,
@@ -335,6 +395,7 @@ def build(lines, *, include_histories=False, **evidence):
                     calls,
                     local_ollama=local_ollama,
                     dsh_runtime=dsh_runtime,
+                    allow_history_text=candidates,
                 )
             except Unrepresentable as exc:
                 row.update(status="withheld", reasons=[str(exc)])
@@ -346,10 +407,25 @@ def build(lines, *, include_histories=False, **evidence):
                 calls,
                 local_ollama=local_ollama,
                 dsh_runtime=dsh_runtime,
+                allow_history_text=candidates,
             )
             samples[seq] = sample
-            row.update(status="built", sample_ref=document_id(sample))
+            row.update(
+                status="candidate" if candidates else "built",
+                sample_ref=document_id(sample),
+            )
 
+    if candidates:
+        report.update(
+            schema="sievol.next-tool-call-candidates",
+            pending_counts=dict(
+                Counter(
+                    reason for row in report["records"] for reason in row["pending"]
+                )
+            ),
+            **_summary(report["records"], "candidate"),
+        )
+        return report, samples
     report.update(
         schema="sievol.next-tool-call-build",
         screen_counts=report["counts"],
@@ -362,6 +438,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("session", type=Path)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--candidates",
+        action="store_true",
+        help="reconstruct candidates in memory and print only the audit",
+    )
     modes.add_argument(
         "--build", action="store_true", help="build in memory and print only the audit"
     )
@@ -380,7 +461,9 @@ def main():
             name: read_evidence(path) for name in names if (path := getattr(args, name))
         }
         with args.session.open(encoding="utf-8") as stream:
-            if args.build or args.preview is not None:
+            if args.candidates:
+                result, _ = build_candidates(stream, **options)
+            elif args.build or args.preview is not None:
                 result, samples = build(stream, **options)
                 if args.preview is not None:
                     if args.preview not in samples:

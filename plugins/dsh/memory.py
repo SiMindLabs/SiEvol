@@ -110,7 +110,7 @@ LEARNING_HELP = """
 /sievol memory candidates  查看本会话采用后反馈支持的待复核决策
 /sievol memory export-used <编号>  导出本会话已获授权的采用决策
 /sievol memory export <编号>  从原会话导出已获授权的工具调用 SFT 样本
-/sievol memory progress <编号>  按模型版本查看人工评测
+/sievol memory progress <编号>  查看导出来源和各模型的人工评测
 /sievol memory test <编号> <模型版本> <决策序号> blind|aided pass|fail|unknown  无提示或有提示
 /sievol memory untest <编号>  撤回本会话评测
 /sievol memory recall <关键词>  按需查找最多三条经验，含休眠经验"""
@@ -155,9 +155,11 @@ def candidates(entries, lines, pending):
 def progress(engine, path, item):
     results = engine.probe_summary(path, item["task"], item["key"])
     out = ["人工评测 · 仅凭这些记录无法确认模型已内化经验。"]
-    out.append(
-        f"关联导出记录 {reviews.linked_exports(item['key'])} 条 · 训练情况未知。"
-    )
+    counts = reviews.linked_exports(item["key"])
+    sources = f"原始经历 {counts['origin']} 条，后续采用 {counts['application']} 条"
+    if counts["unknown"]:
+        sources += f"，来源未知 {counts['unknown']} 条"
+    out.append(f"关联导出记录 {sum(counts.values())} 条（{sources}）· 训练情况未知。")
     for model, groups in results.items():
         out.append(model)
         for mode, label in (("blind", "无提示"), ("aided", "有提示")):

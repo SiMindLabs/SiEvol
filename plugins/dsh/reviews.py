@@ -65,19 +65,24 @@ def database(path):
 
 def linked_exports(draft):
     """Count recorded exports only. Files may have been moved or removed."""
+    counts = {"origin": 0, "application": 0, "unknown": 0}
     path = database_path()
     if not path.exists():
-        return 0
+        return counts
     with closing(
         sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)
     ) as db:
-        if not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sample_sources'"
-        ).fetchone():
-            return 0
-        return db.execute(
-            "SELECT count(*) FROM sample_sources WHERE draft=?", (draft,)
-        ).fetchone()[0]
+        columns = {row[1] for row in db.execute("PRAGMA table_info(sample_sources)")}
+        if not columns:
+            return counts
+        # Older builds only supported exports from the original decision.
+        field = "relation" if "relation" in columns else "'origin'"
+        for relation, count in db.execute(
+            f"SELECT {field}, count(*) FROM sample_sources WHERE draft=? GROUP BY 1",
+            (draft,),
+        ):
+            counts[relation if relation in counts else "unknown"] += count
+    return counts
 
 
 def review(db, session, keys, candidates, args, describe, pending, lines):
@@ -322,7 +327,7 @@ def run(lines, args, describe, pending, render, *, experience=None):
         raise CommandRejected(
             f"{action}。请核对 .sievol/evidence/{digest}/ 的请求证据、策略与会话是否匹配。"
         )
-    return render(report, candidates)
+    return render(report, candidates, keys)
 
 
 def load_evidence(folder):

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from sievol.dsh_context import analyze_context
 from sievol.evidence import document_id
-from sievol.next_tool_call import build, preview, screen
+from sievol.next_tool_call import build, build_candidates, preview, screen
 from sievol.sft_sample import Unrepresentable, compose
 from sievol.tool_arguments import check_arguments
 
@@ -336,6 +336,74 @@ class AdmissionTests(SessionFixture):
         self.events[10]["data"]["arguments"] = bad
         self.rebind_fixture()
         self.decision("excluded", "invalid_arguments")
+
+
+class CandidateTests(SessionFixture):
+    def test_unverified_is_reconstructed_only(self):
+        report, rows = build_candidates(iter(self.lines))
+        self.assertEqual(set(rows), {4, 9, 14, 19})
+        self.assertFalse(report["training_eligible"])
+        self.assertEqual(report["counts"]["candidate"], 4)
+        self.assertEqual(report["pending_counts"]["permission_unknown"], 4)
+        self.assertEqual(report["pending_counts"]["request_unverified"], 4)
+        for row in report["records"]:
+            self.assertEqual(row["request_evidence"], "reconstructed")
+            self.assertEqual(row["reasons"], [])
+        self.assertEqual(rows[9], build(self.lines, **self.options)[1][9])
+        self.assertFalse(build(self.lines)[1])
+        audit, subset = build_candidates(self.lines, decisions={9}, **self.options)
+        self.assertEqual(list(subset), [9])
+        self.assertEqual(audit["records"][0]["request_evidence"], "synthetic_fixture")
+        self.assertEqual(audit["pending_counts"], {})
+        self.assertNotIn("completion", json.dumps(audit))
+
+    def test_restricted_decision_and_history(self):
+        for key, value in (("permission", "denied"), ("sensitivity", "sensitive")):
+            review = deepcopy(self.options["review"])
+            review["reviews"][0][key] = value
+            report, rows = build_candidates(self.lines, review=review)
+            self.assertEqual(set(rows), {4})
+            self.assertEqual(report["reason_counts"]["restricted_history"], 2)
+            self.assertFalse(
+                build_candidates(self.lines, decisions={14}, review=review)[1]
+            )
+
+    def test_negative_or_mismatched_evidence_still_blocks(self):
+        self.votes[-1]["verdict"] = "contradicted"
+        self.assertNotIn(
+            9, build_candidates(self.lines, feedback=self.options["feedback"])[1]
+        )
+        self.options["policy"]["rules"][0]["params"]["names"] = ["read"]
+        self.assertNotIn(
+            9,
+            build_candidates(
+                self.lines, policy=self.options["policy"], scope=self.options["scope"]
+            )[1],
+        )
+        self.proof["snapshot_ref"] = document_id("different")
+        with self.assertRaises(ValueError):
+            build_candidates(self.lines, requests=self.options["requests"])
+
+    def test_only_history_may_contain_text_before_calls(self):
+        blocks = self.events[4]["data"]["message"]["content"]
+        blocks.insert(0, dict(type="text", text="Inspect before changing"))
+        lines = [json.dumps(event) for event in self.events]
+        report, rows = build_candidates(lines)
+        self.assertNotIn(4, rows)
+        self.assertIn("mixed_target", report["records"][0]["reasons"])
+        message = rows[9]["prompt"][1]
+        self.assertEqual(message["content"], "Inspect before changing")
+        self.assertEqual(len(message["tool_calls"]), 1)
+        blocks.reverse()
+        self.assertNotIn(9, build_candidates([json.dumps(e) for e in self.events])[1])
+
+    def test_invalid_execution_and_arguments(self):
+        self.events[10]["data"]["arguments"] = '{"command":"other"}'
+        self.assertNotIn(9, build_candidates([json.dumps(e) for e in self.events])[1])
+        self.events[3]["data"]["header"]["tools"][0]["parameters"]["required"] = [
+            "directory"
+        ]
+        self.assertNotIn(4, build_candidates([json.dumps(e) for e in self.events])[1])
 
 
 class BuildTests(SessionFixture):

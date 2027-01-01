@@ -1,5 +1,6 @@
 import json
 import unittest
+from session_fixture import change_call
 from copy import deepcopy
 from pathlib import Path
 
@@ -11,14 +12,6 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "tests/fixtures"
 
 def paths(events):
     return analyze_decisions(map(json.dumps, events))["path_analysis"]
-
-
-def change_call(events, seq, name, args):
-    for block in (
-        events[seq]["data"]["message"]["content"][0],
-        events[seq + 1]["data"],
-    ):
-        block.update(name=name, arguments=json.dumps(args))
 
 
 class PathTests(unittest.TestCase):

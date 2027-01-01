@@ -1,5 +1,6 @@
 import json
 import unittest
+from session_fixture import change_call
 from copy import deepcopy
 from pathlib import Path
 
@@ -13,14 +14,6 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "tests/fixtures"
 
 def load(events):
     return analyze_decisions(map(json.dumps, events))
-
-
-def change(events, seq, name, args):
-    for block in (
-        events[seq]["data"]["message"]["content"][0],
-        events[seq + 1]["data"],
-    ):
-        block.update(name=name, arguments=json.dumps(args))
 
 
 class CreditTests(unittest.TestCase):
@@ -97,7 +90,7 @@ class CreditTests(unittest.TestCase):
 
     def test_approved_wrapper_and_intermediate_editor(self):
         for seq, count in [(4, 10), (19, 20)]:
-            change(
+            change_call(
                 self.events,
                 seq,
                 "bash",
@@ -105,7 +98,7 @@ class CreditTests(unittest.TestCase):
                     command=f"cd /app && python -m pytest test_a.py 2>&1 | tail -{count}"
                 ),
             )
-        change(
+        change_call(
             self.events,
             14,
             "str_replace_editor",
@@ -129,8 +122,8 @@ class CreditTests(unittest.TestCase):
             ("pytest $TEST", "pytest $TEST"),
         ]:
             with self.subTest(end=end):
-                change(self.events, 4, "bash", dict(command=start))
-                change(self.events, 19, "bash", dict(command=end))
+                change_call(self.events, 4, "bash", dict(command=start))
+                change_call(self.events, 19, "bash", dict(command=end))
                 self.assertEqual(evaluate(load(self.events))["local_checks"], [])
 
     def test_blind_packet_roundtrip_deduplicates_without_labels(self):

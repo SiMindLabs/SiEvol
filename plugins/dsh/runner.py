@@ -85,7 +85,7 @@ def describe(item, *, status="暂缓"):
     )
 
 
-def check_samples(result, candidates):
+def check_samples(result, candidates, bindings):
     counts = result["counts"]
     reasons = result["reason_counts"]
     output = [
@@ -101,7 +101,32 @@ def check_samples(result, candidates):
             f"决策 {record['decision_seq']} 已准入。导出到本地请用 /sievol export {record['decision_seq']}。"
         )
     if candidates:
-        ranked = sorted(map(describe, candidates), key=lambda pair: pair[0])
+        reviewable = [
+            item["record"]
+            for item in candidates
+            if item["record"]["decision_seq"] in bindings
+            and not set(item["record"]["reasons"]) - PENDING.keys()
+        ]
+        verified = {
+            row["decision_seq"]
+            for row in reviewable
+            if row["request_check_index"] is not None
+        }
+        if reviewable:
+            output.append(
+                f"可逐条复核的暂缓决策 {len(reviewable)} 项，其中已核对独立请求 {len(verified)} 项。"
+            )
+            if len(verified) < len(reviewable):
+                output.append(
+                    "缺少独立请求的决策即使获批也无法导出。仅靠会话回放无法补齐请求证据。"
+                )
+
+        def priority(item):
+            rank, text = describe(item)
+            matched = item["record"]["decision_seq"] in verified
+            return (not matched, rank), text
+
+        ranked = sorted(map(priority, candidates), key=lambda pair: pair[0])
         output.append(f"\n候选预览（{min(len(ranked), 5)} / {len(ranked)}）")
         output.extend(text for _, text in ranked[:5])
         output.append(

@@ -10,7 +10,14 @@ def _require(condition):
 
 
 def validate_projection(
-    sample, history, tools, calls, *, local_ollama=False, dsh_runtime=False
+    sample,
+    history,
+    tools,
+    calls,
+    *,
+    local_ollama=False,
+    dsh_runtime=False,
+    allow_history_text=False,
 ):
     """Check every field independently of the builder, including target boundaries."""
     _require(
@@ -66,6 +73,22 @@ def validate_projection(
         role = source["role"]
         blocks = source["content"]
         _require(role == "tool" or not pending)
+        if (
+            allow_history_text
+            and role == "assistant"
+            and len(blocks) > 1
+            and blocks[0]["type"] == "text"
+            and blocks[1]["type"] == "tool-call"
+        ):
+            _require(
+                set(blocks[0]) == {"type", "text"}
+                and isinstance(blocks[0]["text"], str)
+            )
+            _require(message.get("content") == blocks[0]["text"])
+            verify_calls(
+                {k: v for k, v in message.items() if k != "content"}, blocks[1:]
+            )
+            continue
         if role == "assistant" and blocks and blocks[0]["type"] == "tool-call":
             verify_calls(message, blocks)
             continue

@@ -189,7 +189,7 @@ try {
     const seq = events.filter(e => e.type === 'assistant/message')[1].seq
     const check = await command('/sievol check')
     assert.match(check, /DSH 实时调用/)
-    assert.doesNotMatch(check, /缺少独立请求核对/)
+    assert.doesNotMatch(check, /缺少独立请求核对|即使获批也无法导出/)
     const card = await command('/sievol review ' + seq)
     assert.match(card, /sievol policy allow read/)
     const approve = card.match(/\/sievol review \d+ approve [0-9a-f]{12}/)

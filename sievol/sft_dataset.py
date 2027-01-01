@@ -113,7 +113,7 @@ def _encode(value):
     ).encode("utf-8")
 
 
-def _outputs(sources, records, samples, split, sides, rejected):
+def _outputs(sources, records, samples, split, sides, rejected, *, audit_field=None):
     lineage, exclusions = [], []
     files = {}
     distributions = {}
@@ -184,6 +184,11 @@ def _outputs(sources, records, samples, split, sides, rejected):
         )
     if len(lineage) + len(exclusions) != len(records):
         raise ValueError("decision accounting mismatch")
+    if audit_field:
+        name, field = audit_field
+        for entries in (lineage, exclusions):
+            for item in entries:
+                item[name] = records[item["trace_id"], item["decision_seq"]][field]
     files["audit/lineage.jsonl"] = b"".join(map(_encode, lineage))
     files["audit/exclusions.jsonl"] = b"".join(map(_encode, exclusions))
     files["audit/split.json"] = _encode(split)
@@ -222,18 +227,31 @@ def prepare(path):
     seed, percent = config["seed"], config["eval_percent"]
     split, sides, rejected = partition(sources, samples, seed, percent, frozen)
     checks, files = _outputs(sources, records, samples, split, sides, rejected)
+    return _finalize(
+        "sievol.next-tool-call-dataset",
+        config,
+        frozen,
+        sources,
+        split,
+        checks,
+        files,
+        _versions(),
+    )
+
+
+def _finalize(schema, config, frozen, sources, split, checks, files, versions):
     manifest = dict(
-        schema="sievol.next-tool-call-dataset",
+        schema=schema,
         spec=SPEC,
-        seed=seed,
-        eval_percent=percent,
+        seed=config["seed"],
+        eval_percent=config["eval_percent"],
         split_id=split["split_id"],
         frozen_split_id=frozen["split_id"] if frozen else None,
         sources={
             t: {k: v for k, v in src.items() if k != "histories"}
             for t, src in sources.items()
         },
-        versions=_versions(),
+        versions=versions,
         counts=checks["counts"],
         status=checks["status"],
         model_adapter=checks["model_adapter"],
@@ -281,15 +299,21 @@ def run(path, *, export=None, verify=None):
     if export is not None and verify is not None:
         raise ValueError("choose one output mode")
     report, files = prepare(path)
-    if export is not None or verify is not None:
-        if report["status"] != "split":
-            raise ValueError("independent nonempty train and eval sets required")
-        if export is not None:
-            _publish(export, files)
-        else:
-            _verify(verify, files)
+    if _export_or_verify(report, files, export, verify):
         report["verification"] = "passed"
     return report
+
+
+def _export_or_verify(report, files, export, verify):
+    if export is None and verify is None:
+        return False
+    if report["status"] != "split":
+        raise ValueError("independent nonempty train and eval sets required")
+    if export is not None:
+        _publish(export, files)
+    else:
+        _verify(verify, files)
+    return True
 
 
 def main():

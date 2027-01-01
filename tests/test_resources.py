@@ -1,5 +1,6 @@
 import json
 import unittest
+from session_fixture import change_call
 from pathlib import Path
 
 from sievol.decision import Decision, Request, StateRef, project_decisions
@@ -25,10 +26,7 @@ class ResourceTests(unittest.TestCase):
         return self.report()["path_analysis"]
 
     def change(self, result_seq, name, args):
-        call = self.events[result_seq - 1]["data"]
-        block = self.events[result_seq - 2]["data"]["message"]["content"][0]
-        for record in (call, block):
-            record.update(name=name, arguments=json.dumps(args))
+        change_call(self.events, result_seq - 2, name, args)
 
     def test_three_chains_keep_versions_and_claims_separate(self):
         report = self.report()
