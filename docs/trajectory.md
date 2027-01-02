@@ -192,3 +192,11 @@ python3 tools/check_dsh_plugin.py --candidate local/release/0.6.0
 发布后将 npm 注册表中该包的完整元数据保存至本地，在同一源码及工具版本下追加 `--registry-file <文件>` 再运行上述命令。验证程序要求注册表中的包名、版本和 SHA-512 完整性摘要与归档匹配，再使用真实发布时间生成 `index.json`。若摘要不匹配，应核查原始发布归档。
 
 DSH 的[自定义插件索引](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.md)需要单独托管。发布索引后，用户需在 DSH 中开启自定义插件索引，并在 Discover 中添加索引地址。也可直接使用带版本号的 npm 包名安装。
+
+## 离线读取 Codex 测试重试结果
+
+在 Python 中把单个 Codex 会话的逐行输入传给 `sievol.codex_rechecks.read_rechecks(lines)`。它复用标准轨迹的异常复查关系，返回会话摘要、重试观测和未采用原因计数。只读插件不会自动调用这个入口。
+
+当前支持重复执行同一 pytest 命令的情形，包括虚拟环境、`python -m pytest` 和 `uv run pytest`。两次测试之间需有已完成的源代码补丁，测试数量需一致，退出状态与测试报告需相符。记录包含上次错误类别、修改线索、重试位置与实际报告的通过或失败。命令原文、路径、补丁正文和用户消息不写入返回值。摘要和位置仍可能关联到本地活动，应按本地研究数据处理。
+
+测试数量相同无法证明用例完全相同。区间内可能还有其他操作，不能把测试通过直接归功于某次改动。

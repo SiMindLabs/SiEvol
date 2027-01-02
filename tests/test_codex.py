@@ -688,3 +688,88 @@ class AnomalyRecheckTests(unittest.TestCase):
             ]
         )
         self.assertEqual(t["path_analysis"]["anomaly_rechecks"], [])
+
+
+class RecheckTests(unittest.TestCase):
+    def rechecks(
+        self,
+        cmd="uv run pytest -q",
+        *,
+        path="app/private.py",
+        status="completed",
+        summary="2 passed",
+        code=0,
+        late=False,
+    ):
+        from sievol.codex_rechecks import read_rechecks
+
+        def report(key, text):
+            return event(
+                "response_item",
+                "function_call_output",
+                call_id=key,
+                output=text + " in 0.1s",
+            )
+
+        change = msg(
+            "item_completed",
+            item=dict(
+                type="FileChange",
+                id="p",
+                status=status,
+                changes={
+                    path: dict(
+                        type="update",
+                        unified_diff="-return private\n+if private: return 2",
+                    )
+                },
+            ),
+        )
+        lines = [
+            call("a", cmd=cmd),
+            completion("a", 1),
+            report("a", "E   KeyError: private\n1 failed, 1 passed"),
+            event(
+                "response_item",
+                "custom_tool_call",
+                call_id="p",
+                name="apply_patch",
+                input="private",
+            ),
+            event("response_item", "custom_tool_call_output", call_id="p", output="ok"),
+            call("b", cmd=cmd),
+            completion("b", code),
+            report("b", summary),
+        ]
+        lines.insert(len(lines) if late else 4, change)
+        report = read_rechecks(iter(lines))
+        self.assertEqual(CODEX.analyze_decisions(lines)["trace_id"], report.trace_id)
+        self.assertNotIn("private", repr(report))
+        return report
+
+    def test_recheck_keeps_inputs_separate_from_future_outcome(self):
+        for cmd in [
+            "uv run pytest -q",
+            ".venv/bin/python -m pytest",
+            "cd private && pytest",
+        ]:
+            (good,) = self.rechecks(cmd).observations
+            (bad,) = self.rechecks(cmd, code=1, summary="2 failed").observations
+            self.assertEqual(good["previous_error"], "keyerror")
+            self.assertEqual(good["change_cues"], ["branch", "return"])
+            self.assertEqual(good["observed"], "pass")
+            self.assertEqual(bad, dict(good, observed="fail"))
+
+    def test_unrelated_or_incomplete_rechecks(self):
+        for case in [
+            dict(path="tests/test_private.py"),
+            dict(status="failed"),
+            dict(late=True),
+            dict(summary="1 passed"),
+            dict(code=1),
+            dict(summary="1 failed in 0.2s\n2 passed"),
+            dict(cmd="echo pytest"),
+            dict(cmd="pytest | tail"),
+        ]:
+            with self.subTest(case=case):
+                self.assertFalse(self.rechecks(**case).observations)

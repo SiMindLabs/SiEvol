@@ -52,20 +52,24 @@ def _plan_snapshot(plan):
     return GoalSnapshot(digest(list(steps)), tuple(steps.values()))
 
 
+def _arguments(item):
+    try:
+        return json.loads(
+            item.get("arguments"),
+            object_pairs_hook=_unique_fields,
+            parse_constant=reject_constant,
+        )
+    except (TypeError, ValueError):
+        return None
+
+
 def _request(item):
     call_id, name = _text(item, "call_id"), _text(item, "name")
     intent = _TOOLS.get(name, UNMAPPED_TOOL)
     if item["type"] == "custom_tool_call":
         # Free-form input (including JavaScript) is never a JSON argument object.
         return Request(0, call_id, name, None, intent)
-    try:
-        args = json.loads(
-            item.get("arguments"),
-            object_pairs_hook=_unique_fields,
-            parse_constant=reject_constant,
-        )
-    except (TypeError, ValueError):
-        args = None
+    args = _arguments(item)
     if not isinstance(args, dict):
         return Request(
             0, call_id, name, False, intent if name == "update_plan" else UNMAPPED_TOOL
@@ -191,7 +195,7 @@ def _shell_result(match, output, exits, key):
     )
 
 
-def decode_events(lines):
+def decode_events(lines, *, observe=None):
     # A response item is the smallest independently addressable output. Never
     # infer response grouping or a model invocation boundary from adjacent lines.
     turn, step = 1, 0
@@ -200,6 +204,8 @@ def decode_events(lines):
     pending = {}
     exits = {}
     for seq, category, kind, item in _records(lines):
+        if observe is not None:
+            observe(seq, category, kind, item)
         if category == "event_msg" and kind == "task_started":
             if step or active is not None:
                 turn += 1

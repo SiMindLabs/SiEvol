@@ -30,28 +30,36 @@ class ShellResult:
     empty: bool = False
 
 
-def _test_summary(lines):
-    summaries = []
+def pytest_counts(lines):
+    """Return counts only for one unambiguous pytest summary."""
+    summary = None
     for line in lines:
         if len(line) > 512:
             continue
         match = _COUNTS.fullmatch(line.strip("= "))
         if not match:
             continue
+        if summary is not None:
+            return None
         counts = {}
         for entry in match[1].split(", "):
             value, kind = entry.split()
             kind = kind.removesuffix("s")
             if kind in counts:
-                return "unknown"
+                return None
             counts[kind] = int(value)
+        summary = counts
+    return summary
+
+
+def _test_summary(lines):
+    counts = pytest_counts(lines)
+    if counts:
         if counts.get("failed") or counts.get("error"):
-            summaries.append("failed")
-        elif counts.get("passed"):
-            summaries.append("passed")
-        else:
-            summaries.append("unknown")
-    return summaries[0] if len(summaries) == 1 else "unknown"
+            return "failed"
+        if counts.get("passed"):
+            return "passed"
+    return "unknown"
 
 
 def shell_result(content, *, test_requested=False):
